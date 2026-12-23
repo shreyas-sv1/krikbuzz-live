@@ -1,6 +1,7 @@
 import { pool } from "../config/db";
 import { playBall, MatchState } from "../engine/matchEngine";
 import { initialBattingState } from "../engine/batting";
+import { settleOver } from "./predictionService";
 
 export async function playAndStoreBall(
   matchId: string = "demo"
@@ -101,7 +102,20 @@ export async function playAndStoreBall(
         JSON.stringify(nextState.batting)
       ]
     );
+    const overCompleted =
+      ball.isLegal &&
+      ball.score.legalBalls % 6 === 0;
 
+    if (overCompleted || ball.score.inningsEnded) {
+      await settleOver(
+        client,
+        ball.matchId,
+        ball.cycle,
+        ball.innings,
+        ball.over,
+        ball.score.inningsEnded
+      );
+    }
     await client.query("COMMIT");
 
     return {
@@ -126,18 +140,18 @@ export async function getBallsSince(
 ) {
   const result = until === undefined
     ? await pool.query(
-        `SELECT * FROM balls
+      `SELECT * FROM balls
          WHERE match_id = $1 AND seq > $2
          ORDER BY seq ASC`,
-        [matchId, since]
-      )
+      [matchId, since]
+    )
     : await pool.query(
-        `SELECT * FROM balls
+      `SELECT * FROM balls
          WHERE match_id = $1
            AND seq > $2 AND seq <= $3
          ORDER BY seq ASC`,
-        [matchId, since, until]
-      );
+      [matchId, since, until]
+    );
 
   return result.rows.map((row) => ({
     type: "ball" as const,

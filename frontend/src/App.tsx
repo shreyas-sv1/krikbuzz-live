@@ -1,122 +1,179 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useState } from "react";
 
-function App() {
-  const [count, setCount] = useState(0)
+import AuthPanel from "./components/AuthPanel";
+import Scoreboard from "./components/Scoreboard";
+import BallFeed from "./components/BallFeed";
+import PredictionPanel from "./components/PredictionPanel";
+import Leaderboard from "./components/Leaderboard";
+import ChatPanel from "./components/ChatPanel";
 
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
+import { useLiveMatch } from "./hooks/useLiveMatch";
+import type { AuthResponse } from "./types";
 
-      <div className="ticks"></div>
+import "./App.css";
 
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
+function loadSession(): AuthResponse | null {
+  try {
+    const stored = sessionStorage.getItem("krikbuzz-session");
 
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+    return stored ? JSON.parse(stored) : null;
+  } catch {
+    return null;
+  }
 }
 
-export default App
+function App() {
+  const [session, setSession] =
+    useState<AuthResponse | null>(loadSession);
+
+  const [showAuth, setShowAuth] = useState(false);
+
+  const {
+    match,
+    balls,
+    messages,
+    leaderboard,
+    connection,
+    error
+  } = useLiveMatch("demo");
+
+  function handleAuth(response: AuthResponse) {
+    setSession(response);
+
+    sessionStorage.setItem(
+      "krikbuzz-session",
+      JSON.stringify(response)
+    );
+
+    setShowAuth(false);
+  }
+
+  function logout() {
+    sessionStorage.removeItem("krikbuzz-session");
+    setSession(null);
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="app-header">
+        <div className="header-inner">
+
+          <div className="brand">
+            <span className="brand-mark">K</span>
+            <div>
+              <strong>Krikbuzz</strong>
+              <span className="brand-live">LIVE</span>
+            </div>
+          </div>
+
+          <div className="header-actions">
+            {session ? (
+              <>
+                <span className="user-name">
+                  {session.user.name}
+                </span>
+
+                <button
+                  className="secondary-button"
+                  onClick={logout}
+                >
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <button
+                className="primary-button"
+                onClick={() => setShowAuth(true)}
+              >
+                Sign in
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <main className="main-container">
+        <div className="page-heading">
+          <div>
+            <p className="eyebrow">MATCH CENTRE</p>
+            <h1>Live cricket</h1>
+          </div>
+
+          <span
+            className={`connection-status ${connection}`}
+            role="status"
+          >
+            {connection === "live"
+              ? "● Connected"
+              : connection}
+          </span>
+        </div>
+
+        {error && (
+          <div className="error-banner" role="alert">
+            {error} — retrying automatically.
+          </div>
+        )}
+
+        {!match ? (
+          <div className="panel loading-state">
+            Loading live match...
+          </div>
+        ) : (
+          <div className="dashboard">
+
+            <div className="score-area">
+              <Scoreboard
+                match={match}
+                balls={balls}
+                connection={connection}
+              />
+            </div>
+
+            <div className="feed-area">
+              <BallFeed
+                match={match}
+                balls={balls}
+              />
+            </div>
+
+            <div className="prediction-area">
+              <PredictionPanel
+                match={match}
+                balls={balls}
+                token={session?.token ?? null}
+                onRequireAuth={() => setShowAuth(true)}
+              />
+            </div>
+
+            <div className="leaderboard-area">
+              <Leaderboard
+                entries={leaderboard}
+                userId={session?.user.id}
+              />
+            </div>
+
+            <div className="chat-area">
+              <ChatPanel
+                matchId={match.id}
+                messages={messages}
+                token={session?.token ?? null}
+                onRequireAuth={() => setShowAuth(true)}
+              />
+            </div>
+
+          </div>
+        )}
+      </main>
+
+      {showAuth && (
+        <AuthPanel
+          onAuth={handleAuth}
+          onClose={() => setShowAuth(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+export default App;

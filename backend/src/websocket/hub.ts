@@ -150,3 +150,23 @@ export function initializeWebSocket(server: Server) {
 
   return wss;
 }
+export function broadcastMatchEvent(
+  matchId: string,
+  event: Record<string, unknown>
+) {
+  const message = JSON.stringify(event);
+
+  for (const client of clients.values()) {
+    if (
+      client.matchId === matchId &&
+      client.socket.readyState === WebSocket.OPEN
+    ) {
+      if (client.socket.bufferedAmount > 1024 * 1024) {
+        client.socket.close(1013, "Reconnect required");
+        continue;
+      }
+
+      client.socket.send(message);
+    }
+  }
+}
