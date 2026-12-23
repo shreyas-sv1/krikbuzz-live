@@ -27,6 +27,8 @@ import {
 
 import { broadcastMatchEvent } from "../websocket/hub";
 
+import { askMatch } from "../services/askService";
+
 const router = Router();
 
 // Get all matches
@@ -68,11 +70,11 @@ router.get("/:id/balls", async (req, res) => {
     const matchId = req.params.id;
 
     if (typeof matchId !== "string" || !matchId) {
-        res.status(400).json({
-            message: "Invalid match ID"
-        });
-        return;
-        }
+      res.status(400).json({
+        message: "Invalid match ID"
+      });
+      return;
+    }
     const rawSince = req.query.since ?? "0";
 
     if (
@@ -350,6 +352,86 @@ router.get("/:id/chat", async (req, res) => {
   } catch (error) {
     res.status(500).json({
       message: "Failed to fetch chat history"
+    });
+  }
+});
+const askSchema = z.object({
+  question: z.string().trim().min(2).max(300)
+});
+
+router.post("/:id/ask", async (req, res) => {
+  try {
+    const matchId = req.params.id;
+
+    if (typeof matchId !== "string") {
+      res.status(400).json({
+        message: "Invalid match ID"
+      });
+      return;
+    }
+
+    const parsed = askSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
+        message: "Question must contain 2 to 300 characters"
+      });
+      return;
+    }
+
+    const answer = await askMatch(
+      matchId,
+      parsed.data.question
+    );
+
+    res.json({ answer });
+
+  } catch (error) {
+    console.error("Ask the Match failed:", error);
+
+    res.status(503).json({
+      message: "AI service temporarily unavailable"
+    });
+  }
+});
+router.get("/:id/summaries", async (req, res) => {
+  try {
+    const matchId = req.params.id;
+
+    if (typeof matchId !== "string") {
+      res.status(400).json({
+        message: "Invalid match ID"
+      });
+      return;
+    }
+
+    const result = await pool.query(
+      `SELECT
+         match_id AS "matchId",
+         cycle,
+         innings,
+         end_seq AS "endSeq",
+         highlights,
+         created_at AS "createdAt"
+       FROM innings_summaries
+       WHERE match_id = $1
+       ORDER BY end_seq DESC
+       LIMIT 2`,
+      [matchId]
+    );
+
+    res.json({
+      summaries: result.rows.map(row => ({
+        ...row,
+        endSeq: Number(row.endSeq)
+      }))
+    });
+
+  } catch (error) {
+    console.error("Summary retrieval failed:", error);
+
+    res.status(500).json({
+      message: "Failed to retrieve innings summaries"
     });
   }
 });

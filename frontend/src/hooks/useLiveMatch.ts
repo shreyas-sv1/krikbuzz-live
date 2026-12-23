@@ -9,12 +9,32 @@ import type {
   LeaderboardEntry
 } from "../types";
 
+import type {
+  InningsSummary
+} from "../components/SummaryPanel";
+
+type LiveEvent = MatchEvent | (
+  InningsSummary & {
+    type: "innings_summary";
+  }
+);
+
 export function useLiveMatch(matchId = "demo") {
   const [match, setMatch] = useState<Match | null>(null);
   const [balls, setBalls] = useState<Ball[]>([]);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+
   const [leaderboard, setLeaderboard] =
     useState<LeaderboardEntry[]>([]);
+
+  const [summaries, setSummaries] =
+    useState<InningsSummary[]>([]);
+
+  const [summaryLoading, setSummaryLoading] =
+    useState(true);
+
+  const [summaryError, setSummaryError] =
+    useState("");
 
   const [connection, setConnection] =
     useState("connecting");
@@ -43,12 +63,68 @@ export function useLiveMatch(matchId = "demo") {
       );
     }
 
+    // Merge summaries without duplicates
+    function mergeSummaries(
+      incoming: InningsSummary[]
+    ) {
+      setSummaries((previous) => {
+        const merged = new Map<string, InningsSummary>();
+
+        [...previous, ...incoming]
+          .filter(item => item.matchId === matchId)
+          .forEach((item) => {
+            merged.set(
+              `${item.cycle}-${item.innings}`,
+              item
+            );
+          });
+
+        return [...merged.values()]
+          .sort((a, b) => b.endSeq - a.endSeq)
+          .slice(0, 2);
+      });
+    }
+
+    // Retrieve persisted innings summaries
+    async function refreshSummaries() {
+      try {
+        const result = await apiFetch<{
+          summaries: InningsSummary[];
+        }>(
+          `/api/matches/${matchId}/summaries`
+        );
+
+        if (stopped) return;
+
+        mergeSummaries(result.summaries);
+        setSummaryError("");
+
+      } catch (err) {
+        if (stopped) return;
+
+        setSummaryError(
+          "Unable to retrieve innings summaries."
+        );
+
+        console.error(
+          "Summary fetch failed:",
+          err
+        );
+
+      } finally {
+        if (!stopped) {
+          setSummaryLoading(false);
+        }
+      }
+    }
+
     async function refreshSocial() {
       try {
         const [chat, ranks] = await Promise.all([
           apiFetch<{ messages: ChatMessage[] }>(
             `/api/matches/${matchId}/chat`
           ),
+
           apiFetch<{ leaderboard: LeaderboardEntry[] }>(
             `/api/matches/${matchId}/leaderboard`
           )
@@ -71,7 +147,10 @@ export function useLiveMatch(matchId = "demo") {
         setLeaderboard(ranks.leaderboard);
 
       } catch (err) {
-        console.error("Social data fetch failed:", err);
+        console.error(
+          "Social data fetch failed:",
+          err
+        );
       }
     }
 
@@ -90,12 +169,13 @@ export function useLiveMatch(matchId = "demo") {
         retryDelay = 1000;
 
         void refreshSocial();
+        void refreshSummaries();
       };
 
       socket.onmessage = ({ data }) => {
         if (stopped) return;
 
-        const event: MatchEvent = JSON.parse(data);
+        const event: LiveEvent = JSON.parse(data);
 
         if (event.type === "ball") {
           if (event.seq <= lastSeq) return;
@@ -122,7 +202,10 @@ export function useLiveMatch(matchId = "demo") {
               return previous;
             }
 
-            return [...previous, event.message].slice(-100);
+            return [
+              ...previous,
+              event.message
+            ].slice(-100);
           });
         }
 
@@ -134,10 +217,21 @@ export function useLiveMatch(matchId = "demo") {
           setBalls((previous) =>
             previous.map((ball) =>
               ball.seq === event.seq
-                ? { ...ball, commentary: event.commentary }
+                ? {
+                    ...ball,
+                    commentary: event.commentary
+                  }
                 : ball
             )
           );
+        }
+
+        // Receive new innings summary in realtime
+        if (event.type === "innings_summary") {
+          mergeSummaries([event]);
+
+          setSummaryLoading(false);
+          setSummaryError("");
         }
       };
 
@@ -151,13 +245,19 @@ export function useLiveMatch(matchId = "demo") {
         setConnection("reconnecting");
 
         timer = setTimeout(connect, retryDelay);
-        retryDelay = Math.min(retryDelay * 2, 10000);
+
+        retryDelay = Math.min(
+          retryDelay * 2,
+          10000
+        );
       };
     }
 
     async function initialize() {
       try {
-        const data = await apiFetch<{ matches: Match[] }>(
+        const data = await apiFetch<{
+          matches: Match[];
+        }>(
           "/api/matches"
         );
 
@@ -169,7 +269,9 @@ export function useLiveMatch(matchId = "demo") {
           throw new Error("Match not found");
         }
 
-        const history = await apiFetch<{ balls: Ball[] }>(
+        const history = await apiFetch<{
+          balls: Ball[];
+        }>(
           `/api/matches/${matchId}/balls?since=${
             Math.max(0, currentMatch.lastSeq - 60)
           }`
@@ -195,6 +297,7 @@ export function useLiveMatch(matchId = "demo") {
         if (stopped) return;
 
         setConnection("offline");
+
         setError(
           err instanceof Error
             ? err.message
@@ -212,6 +315,7 @@ export function useLiveMatch(matchId = "demo") {
       clearTimeout(timer);
       socket?.close();
     };
+
   }, [matchId]);
 
   return {
@@ -219,6 +323,9 @@ export function useLiveMatch(matchId = "demo") {
     balls,
     messages,
     leaderboard,
+    summaries,
+    summaryLoading,
+    summaryError,
     connection,
     error
   };

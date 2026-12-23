@@ -5,6 +5,10 @@ import {
 } from "../websocket/hub";
 
 import { getLeaderboard } from "../services/predictionService";
+
+import {
+    generateInningsSummary
+} from "../services/summaryService";
 let running = false;
 let queue: Promise<void> = Promise.resolve();
 
@@ -14,6 +18,19 @@ export function simulateBall(matchId: string = "demo") {
         const ball = await playAndStoreBall(matchId);
 
         broadcastBall(ball);
+        if (ball.score.inningsEnded) {
+            void generateInningsSummary(
+                ball.matchId,
+                ball.cycle,
+                ball.innings,
+                ball.seq
+            ).catch((error) => {
+                console.error(
+                    "AI innings summary failed:",
+                    error
+                );
+            });
+        }
         const overCompleted =
             ball.isLegal &&
             ball.score.legalBalls % 6 === 0;

@@ -9,6 +9,8 @@ import authRoutes from "./routes/auth";
 import matchRoutes from "./routes/matches";
 import { initializeWebSocket } from "./websocket/hub";
 
+import { startCommentaryWorker } from "./services/commentaryWorker";
+
 dotenv.config();
 
 const app = express();
@@ -35,4 +37,5 @@ server.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 
   startSimulator();
+  startCommentaryWorker();
 });

@@ -6,7 +6,10 @@ import BallFeed from "./components/BallFeed";
 import PredictionPanel from "./components/PredictionPanel";
 import Leaderboard from "./components/Leaderboard";
 import ChatPanel from "./components/ChatPanel";
+import AskPanel from "./components/AskPanel";
+import SummaryPanel from "./components/SummaryPanel";
 
+import { apiFetch } from "./services/api";
 import { useLiveMatch } from "./hooks/useLiveMatch";
 import type { AuthResponse } from "./types";
 
@@ -33,6 +36,9 @@ function App() {
     balls,
     messages,
     leaderboard,
+    summaries,
+    summaryLoading,
+    summaryError,
     connection,
     error
   } = useLiveMatch("demo");
@@ -51,6 +57,21 @@ function App() {
   function logout() {
     sessionStorage.removeItem("krikbuzz-session");
     setSession(null);
+  }
+
+  // Ask the Match API
+  async function handleAsk(
+    question: string
+  ): Promise<string> {
+    const result = await apiFetch<{ answer: string }>(
+      "/api/matches/demo/ask",
+      {
+        method: "POST",
+        body: JSON.stringify({ question })
+      }
+    );
+
+    return result.answer;
   }
 
   return (
@@ -122,6 +143,7 @@ function App() {
         ) : (
           <div className="dashboard">
 
+            {/* Live Scoreboard */}
             <div className="score-area">
               <Scoreboard
                 match={match}
@@ -130,13 +152,17 @@ function App() {
               />
             </div>
 
+            {/* Ball Feed and Ask the Match */}
             <div className="feed-area">
               <BallFeed
                 match={match}
                 balls={balls}
               />
+
+              <AskPanel onAsk={handleAsk} />
             </div>
 
+            {/* Predictions */}
             <div className="prediction-area">
               <PredictionPanel
                 match={match}
@@ -146,13 +172,21 @@ function App() {
               />
             </div>
 
+            {/* Leaderboard and AI Innings Summary */}
             <div className="leaderboard-area">
               <Leaderboard
                 entries={leaderboard}
                 userId={session?.user.id}
               />
+
+              <SummaryPanel
+                summaries={summaries}
+                loading={summaryLoading}
+                error={summaryError}
+              />
             </div>
 
+            {/* Fan Chat */}
             <div className="chat-area">
               <ChatPanel
                 matchId={match.id}

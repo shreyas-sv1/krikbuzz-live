@@ -704,3 +704,227 @@ input::placeholder {
     display: none;
   }
 }
+/* Ask the Match - AI Assistant */
+
+.ask-panel {
+  margin-top: 20px;
+  border: 1px solid rgba(139, 92, 246, 0.35);
+  background: linear-gradient(
+    145deg,
+    #151326,
+    #111827
+  );
+}
+
+.ask-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ask-header h2 {
+  color: #c4b5fd;
+  margin: 0;
+  font-size: 18px;
+}
+
+.ai-badge {
+  padding: 5px 10px;
+  border-radius: 20px;
+  background: rgba(139, 92, 246, 0.15);
+  color: #c4b5fd;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ask-panel .muted {
+  color: #94a3b8;
+  font-size: 13px;
+  margin: 12px 0;
+}
+
+.ask-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.ask-suggestions button {
+  padding: 8px 12px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  border-radius: 20px;
+  background: transparent;
+  color: #ddd6fe;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.ask-suggestions button:hover {
+  background: rgba(139, 92, 246, 0.2);
+}
+
+.ask-form {
+  display: flex;
+  gap: 10px;
+}
+
+.ask-form input {
+  flex: 1;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid #374151;
+  border-radius: 8px;
+  background: #0f172a;
+  color: #f1f5f9;
+  font-size: 14px;
+}
+
+.ask-form button {
+  padding: 12px 18px;
+  border: none;
+  border-radius: 8px;
+  background: #7c3aed;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ask-form button:hover:not(:disabled) {
+  background: #6d28d9;
+}
+
+.ask-panel button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.ask-panel button:focus-visible,
+.ask-panel input:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 3px;
+}
+
+.ask-answer {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 10px;
+  background: rgba(139, 92, 246, 0.1);
+  border-left: 3px solid #8b5cf6;
+}
+
+.ask-answer strong {
+  color: #c4b5fd;
+  font-size: 13px;
+}
+
+.ask-answer p {
+  color: #e2e8f0;
+  line-height: 1.6;
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.ask-panel .error {
+  color: #fca5a5;
+  font-size: 13px;
+  margin-top: 12px;
+}
+
+/* Mobile responsiveness */
+
+@media (max-width: 480px) {
+  .ask-form {
+    flex-direction: column;
+  }
+
+  .ask-form button {
+    width: 100%;
+  }
+
+  .ask-suggestions button {
+    font-size: 11px;
+  }
+}
+/* AI Innings Summary */
+
+.summary-panel {
+  margin-top: 20px;
+  border: 1px solid rgba(139, 92, 246, 0.3);
+  background: linear-gradient(
+    145deg,
+    #151326,
+    #111827
+  );
+}
+
+.summary-panel h2 {
+  color: #c4b5fd;
+  font-size: 17px;
+}
+
+.innings-summary {
+  margin-top: 15px;
+  padding: 14px;
+  border: 1px solid rgba(139, 92, 246, 0.15);
+  background: rgba(139, 92, 246, 0.06);
+  border-radius: 10px;
+}
+
+.summary-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.summary-meta strong {
+  color: #e2e8f0;
+  font-size: 14px;
+}
+
+.summary-meta span {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.summary-highlights {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.summary-highlights li {
+  position: relative;
+  padding-left: 20px;
+  margin-bottom: 12px;
+  color: #cbd5e1;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.summary-highlights li::before {
+  content: "✦";
+  position: absolute;
+  left: 0;
+  color: #a78bfa;
+}
+
+.summary-highlights li:last-child {
+  margin-bottom: 0;
+}
+
+@media (max-width: 480px) {
+  .summary-panel {
+    margin-top: 14px;
+  }
+
+  .innings-summary {
+    padding: 12px;
+  }
+}
