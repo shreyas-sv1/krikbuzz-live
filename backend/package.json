@@ -4,14 +4,16 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "tsx --test src/engine/cricket.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
     "db:check": "tsx src/test-db.ts",
     "db:migrate": "tsx src/migrate.ts",
     "db:seed": "tsx src/seed.ts",
-    "db:admin": "tsx src/seed-admin.ts"
+    "db:admin": "tsx src/seed-admin.ts",
+    "test:fanout": "tsx src/test-fanout.ts",
+    "test:ws": "tsx src/test-ws.ts"
   },
   "keywords": [],
   "author": "",
