@@ -1,5 +1,11 @@
 import { useEffect, useState } from "react";
+
 import { apiFetch, matchSocketUrl } from "../services/api";
+
+import {
+  saveScoreSnapshot,
+  loadScoreSnapshot
+} from "../services/scoreCache";
 
 import type {
   Match,
@@ -19,10 +25,26 @@ type LiveEvent = MatchEvent | (
   }
 );
 
+interface ScoreSnapshot {
+  match: Match;
+  balls: Ball[];
+  savedAt: number;
+}
+
 export function useLiveMatch(matchId = "demo") {
-  const [match, setMatch] = useState<Match | null>(null);
-  const [balls, setBalls] = useState<Ball[]>([]);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [snapshot, setSnapshot] =
+    useState<ScoreSnapshot | null>(
+      () => loadScoreSnapshot(matchId)
+    );
+
+  const match = snapshot?.match.id === matchId
+    ? snapshot.match
+    : null;
+
+  const balls = match ? snapshot!.balls : [];
+
+  const [messages, setMessages] =
+    useState<ChatMessage[]>([]);
 
   const [leaderboard, setLeaderboard] =
     useState<LeaderboardEntry[]>([]);
@@ -36,39 +58,94 @@ export function useLiveMatch(matchId = "demo") {
   const [summaryError, setSummaryError] =
     useState("");
 
-  const [connection, setConnection] =
-    useState("connecting");
+  const [connection, setConnection] = useState(
+    navigator.onLine ? "connecting" : "offline"
+  );
 
   const [error, setError] = useState("");
 
   useEffect(() => {
     let socket: WebSocket | undefined;
+
     let timer: ReturnType<typeof setTimeout>;
+
+    let cacheTimer:
+      ReturnType<typeof setTimeout> | undefined;
+
     let stopped = false;
-    let lastSeq = 0;
     let retryDelay = 1000;
 
-    function updateMatch(ball: Ball) {
-      setMatch((previous) => previous
-        ? {
-            ...previous,
-            score: ball.score,
-            cycle: ball.cycle,
-            innings: ball.innings,
-            lastSeq: ball.seq,
-            target: ball.score.target ?? null,
-            status: ball.score.status ?? "live"
-          }
-        : null
-      );
+    let current = loadScoreSnapshot(matchId);
+
+    let lastSeq = current?.match.lastSeq ?? 0;
+
+    let replayThrough = lastSeq;
+
+    setSnapshot(current);
+    setMessages([]);
+    setLeaderboard([]);
+    setSummaries([]);
+    setSummaryLoading(true);
+    setSummaryError("");
+    setError("");
+
+    setConnection(
+      navigator.onLine ? "connecting" : "offline"
+    );
+
+    // Save at most once every 500ms during replay
+    function scheduleCacheSave() {
+      if (cacheTimer !== undefined) return;
+
+      cacheTimer = setTimeout(() => {
+        cacheTimer = undefined;
+
+        if (current) {
+          saveScoreSnapshot(
+            current.match,
+            current.balls
+          );
+        }
+      }, 500);
     }
 
-    // Merge summaries without duplicates
+    // Publish score and feed together
+    function publishSnapshot(
+      updatedMatch: Match,
+      updatedBalls: Ball[]
+    ) {
+      current = {
+        match: updatedMatch,
+        balls: updatedBalls.slice(-60),
+        savedAt: Date.now()
+      };
+
+      setSnapshot(current);
+
+      scheduleCacheSave();
+    }
+
+    function applyBall(
+      previous: Match,
+      ball: Ball
+    ): Match {
+      return {
+        ...previous,
+        score: ball.score,
+        cycle: ball.cycle,
+        innings: ball.innings,
+        lastSeq: ball.seq,
+        target: ball.score.target ?? null,
+        status: ball.score.status ?? "live"
+      };
+    }
+
     function mergeSummaries(
       incoming: InningsSummary[]
     ) {
       setSummaries((previous) => {
-        const merged = new Map<string, InningsSummary>();
+        const merged =
+          new Map<string, InningsSummary>();
 
         [...previous, ...incoming]
           .filter(item => item.matchId === matchId)
@@ -85,7 +162,6 @@ export function useLiveMatch(matchId = "demo") {
       });
     }
 
-    // Retrieve persisted innings summaries
     async function refreshSummaries() {
       try {
         const result = await apiFetch<{
@@ -106,10 +182,7 @@ export function useLiveMatch(matchId = "demo") {
           "Unable to retrieve innings summaries."
         );
 
-        console.error(
-          "Summary fetch failed:",
-          err
-        );
+        console.error("Summary fetch failed:", err);
 
       } finally {
         if (!stopped) {
@@ -133,10 +206,14 @@ export function useLiveMatch(matchId = "demo") {
         if (stopped) return;
 
         setMessages((previous) => {
-          const merged = new Map<number, ChatMessage>();
+          const merged =
+            new Map<number, ChatMessage>();
 
           [...chat.messages, ...previous].forEach(
-            (message) => merged.set(message.id, message)
+            (message) => merged.set(
+              message.id,
+              message
+            )
           );
 
           return [...merged.values()]
@@ -154,17 +231,39 @@ export function useLiveMatch(matchId = "demo") {
       }
     }
 
+    function scheduleRetry() {
+      if (stopped) return;
+
+      clearTimeout(timer);
+
+      timer = setTimeout(() => {
+        void initialize();
+      }, retryDelay);
+
+      retryDelay = Math.min(
+        retryDelay * 2,
+        10000
+      );
+    }
+
     function connect() {
       if (stopped) return;
 
-      socket = new WebSocket(
+      const ws = new WebSocket(
         matchSocketUrl(matchId, lastSeq)
       );
 
-      socket.onopen = () => {
+      socket = ws;
+
+      ws.onopen = () => {
         if (stopped) return;
 
-        setConnection("live");
+        setConnection(
+          lastSeq >= replayThrough
+            ? "live"
+            : "reconnecting"
+        );
+
         setError("");
         retryDelay = 1000;
 
@@ -172,32 +271,46 @@ export function useLiveMatch(matchId = "demo") {
         void refreshSummaries();
       };
 
-      socket.onmessage = ({ data }) => {
+      ws.onmessage = ({ data }) => {
         if (stopped) return;
 
-        const event: LiveEvent = JSON.parse(data);
+        let event: LiveEvent;
+
+        try {
+          event = JSON.parse(data);
+        } catch {
+          return;
+        }
 
         if (event.type === "ball") {
           if (event.seq <= lastSeq) return;
 
-          if (event.seq !== lastSeq + 1) {
-            socket?.close();
+          // Reconnect if a delivery is missing
+          if (
+            event.seq !== lastSeq + 1 ||
+            !current
+          ) {
+            ws.close();
             return;
           }
 
+          publishSnapshot(
+            applyBall(current.match, event),
+            [...current.balls, event]
+          );
+
           lastSeq = event.seq;
 
-          updateMatch(event);
-
-          setBalls((previous) =>
-            [...previous, event].slice(-60)
-          );
+          if (lastSeq >= replayThrough) {
+            setConnection("live");
+          }
         }
 
         if (event.type === "chat") {
           setMessages((previous) => {
             if (previous.some(
-              (message) => message.id === event.message.id
+              (message) =>
+                message.id === event.message.id
             )) {
               return previous;
             }
@@ -213,9 +326,13 @@ export function useLiveMatch(matchId = "demo") {
           setLeaderboard(event.leaderboard);
         }
 
-        if (event.type === "commentary") {
-          setBalls((previous) =>
-            previous.map((ball) =>
+        if (
+          event.type === "commentary" &&
+          current
+        ) {
+          current = {
+            ...current,
+            balls: current.balls.map((ball) =>
               ball.seq === event.seq
                 ? {
                     ...ball,
@@ -223,10 +340,12 @@ export function useLiveMatch(matchId = "demo") {
                   }
                 : ball
             )
-          );
+          };
+
+          setSnapshot(current);
+          scheduleCacheSave();
         }
 
-        // Receive new innings summary in realtime
         if (event.type === "innings_summary") {
           mergeSummaries([event]);
 
@@ -235,60 +354,94 @@ export function useLiveMatch(matchId = "demo") {
         }
       };
 
-      socket.onerror = () => {
-        socket?.close();
+      ws.onerror = () => {
+        ws.close();
       };
 
-      socket.onclose = () => {
+      ws.onclose = () => {
         if (stopped) return;
 
-        setConnection("reconnecting");
+        socket = undefined;
 
-        timer = setTimeout(connect, retryDelay);
-
-        retryDelay = Math.min(
-          retryDelay * 2,
-          10000
+        setConnection(
+          navigator.onLine
+            ? "reconnecting"
+            : "offline"
         );
+
+        scheduleRetry();
       };
     }
 
     async function initialize() {
+      if (stopped) return;
+
+      if (!navigator.onLine) {
+        setConnection("offline");
+        setSummaryLoading(false);
+
+        scheduleRetry();
+        return;
+      }
+
       try {
         const data = await apiFetch<{
           matches: Match[];
-        }>(
-          "/api/matches"
-        );
+        }>("/api/matches", {
+          signal: AbortSignal.timeout(15000)
+        });
+
+        if (stopped) return;
 
         const currentMatch = data.matches.find(
-          (item) => item.id === matchId
+          item => item.id === matchId
         );
 
         if (!currentMatch) {
           throw new Error("Match not found");
         }
 
-        const history = await apiFetch<{
-          balls: Ball[];
-        }>(
-          `/api/matches/${matchId}/balls?since=${
-            Math.max(0, currentMatch.lastSeq - 60)
-          }`
-        );
+        replayThrough = currentMatch.lastSeq;
 
-        if (stopped) return;
+        // Fetch recent history on first visit,
+        // or if the server sequence was reset.
+        if (
+          !current ||
+          current.match.lastSeq >
+            currentMatch.lastSeq
+        ) {
+          const history = await apiFetch<{
+            balls: Ball[];
+          }>(
+            `/api/matches/${matchId}/balls?since=${
+              Math.max(0, currentMatch.lastSeq - 60)
+            }`,
+            {
+              signal: AbortSignal.timeout(15000)
+            }
+          );
 
-        setMatch(currentMatch);
-        setBalls(history.balls.slice(-60));
+          if (stopped) return;
 
-        const latest = history.balls.at(-1);
+          const latest = history.balls.at(-1);
 
-        lastSeq = currentMatch.lastSeq;
+          const updatedMatch =
+            latest &&
+            latest.seq >= currentMatch.lastSeq
+              ? applyBall(currentMatch, latest)
+              : currentMatch;
 
-        if (latest && latest.seq >= lastSeq) {
-          lastSeq = latest.seq;
-          updateMatch(latest);
+          publishSnapshot(
+            updatedMatch,
+            history.balls
+          );
+
+          lastSeq = updatedMatch.lastSeq;
+
+        } else {
+          // Resume from the cached sequence.
+          // WebSocket will replay missed deliveries.
+          lastSeq = current.match.lastSeq;
         }
 
         connect();
@@ -297,6 +450,7 @@ export function useLiveMatch(matchId = "demo") {
         if (stopped) return;
 
         setConnection("offline");
+        setSummaryLoading(false);
 
         setError(
           err instanceof Error
@@ -304,15 +458,44 @@ export function useLiveMatch(matchId = "demo") {
             : "Failed to connect"
         );
 
-        timer = setTimeout(initialize, 3000);
+        scheduleRetry();
       }
     }
+
+    function handleOffline() {
+      setConnection("offline");
+
+      socket?.close();
+    }
+
+    window.addEventListener(
+      "offline",
+      handleOffline
+    );
 
     void initialize();
 
     return () => {
       stopped = true;
+
       clearTimeout(timer);
+
+      if (cacheTimer !== undefined) {
+        clearTimeout(cacheTimer);
+
+        if (current) {
+          saveScoreSnapshot(
+            current.match,
+            current.balls
+          );
+        }
+      }
+
+      window.removeEventListener(
+        "offline",
+        handleOffline
+      );
+
       socket?.close();
     };
 
@@ -327,6 +510,9 @@ export function useLiveMatch(matchId = "demo") {
     summaryLoading,
     summaryError,
     connection,
-    error
+    error,
+    lastUpdated: match
+      ? snapshot!.savedAt
+      : null
   };
 }

@@ -928,3 +928,66 @@ input::placeholder {
     padding: 12px;
   }
 }
+/* Voice Ask the Match */
+
+.ask-form .voice-button {
+  min-width: 48px;
+  min-height: 44px;
+  padding: 10px 14px;
+  background: rgba(139, 92, 246, 0.15);
+  border: 1px solid #8b5cf6;
+  color: #ddd6fe;
+  font-size: 18px;
+  border-radius: 8px;
+}
+
+.ask-form .voice-button:hover:not(:disabled) {
+  background: rgba(139, 92, 246, 0.3);
+}
+
+.ask-form .voice-button.listening {
+  background: #dc2626;
+  border-color: #ef4444;
+  color: white;
+  animation: voice-pulse 1.5s infinite;
+}
+
+.voice-status {
+  color: #fca5a5;
+  font-size: 13px;
+  margin: 12px 0;
+}
+
+@keyframes voice-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.65;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-form .voice-button.listening {
+    animation: none;
+  }
+}
+.offline-banner {
+  background: #fef3c7;
+  border: 1px solid #f59e0b;
+  color: #92400e;
+  padding: 14px 18px;
+  border-radius: 12px;
+  margin-bottom: 18px;
+}
+
+.offline-banner strong {
+  font-size: 15px;
+}
+
+.offline-banner p {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+}

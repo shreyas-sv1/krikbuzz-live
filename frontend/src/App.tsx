@@ -17,7 +17,9 @@ import "./App.css";
 
 function loadSession(): AuthResponse | null {
   try {
-    const stored = sessionStorage.getItem("krikbuzz-session");
+    const stored = sessionStorage.getItem(
+      "krikbuzz-session"
+    );
 
     return stored ? JSON.parse(stored) : null;
   } catch {
@@ -40,7 +42,8 @@ function App() {
     summaryLoading,
     summaryError,
     connection,
-    error
+    error,
+    lastUpdated
   } = useLiveMatch("demo");
 
   function handleAuth(response: AuthResponse) {
@@ -136,9 +139,38 @@ function App() {
           </div>
         )}
 
+        {/* Offline Scorecard Banner */}
+        {match && connection !== "live" && (
+          <div className="offline-banner" role="status">
+            <strong>
+              {connection === "offline"
+                ? "You are offline"
+                : "Connecting to live scores..."}
+            </strong>
+
+            <p>
+              Showing the last saved scorecard.
+
+              {lastUpdated && (
+                <>
+                  {" "}Last updated:{" "}
+                  {new Date(lastUpdated).toLocaleString()}
+                </>
+              )}
+            </p>
+
+            <p>
+              Live chat, predictions and AI require
+              an internet connection.
+            </p>
+          </div>
+        )}
+
         {!match ? (
           <div className="panel loading-state">
-            Loading live match...
+            {connection === "offline"
+              ? "No saved scorecard available. Connect to the internet to load the match."
+              : "Loading live match..."}
           </div>
         ) : (
           <div className="dashboard">
