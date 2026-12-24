@@ -71,6 +71,15 @@ app.get("/api/health", (req, res) => {
   res.json({ status: "ok" });
 });
 
+// Server clock calibration for performance testing
+app.get("/api/time", (req, res) => {
+  res.setHeader("Cache-Control", "no-store");
+
+  res.json({
+    serverTime: Date.now()
+  });
+});
+
 // API routes
 app.use("/api/auth", authRoutes);
 app.use("/api/matches", matchRoutes);

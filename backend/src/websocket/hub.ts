@@ -7,6 +7,7 @@ interface BallMessage {
   type: "ball";
   matchId: string;
   seq: number;
+  broadcastAt?: number;
 }
 
 interface Client {
@@ -59,13 +60,18 @@ function sendBall(client: Client, ball: BallMessage) {
 
 // Broadcast a new delivery to connected fans
 export function broadcastBall(ball: BallMessage) {
+  const message = {
+    ...ball,
+    broadcastAt: Date.now()
+  };
+
   for (const client of clients.values()) {
     if (client.matchId !== ball.matchId) continue;
 
     if (client.replaying) {
-      client.buffer.push(ball);
+      client.buffer.push(message);
     } else {
-      sendBall(client, ball);
+      sendBall(client, message);
     }
   }
 }

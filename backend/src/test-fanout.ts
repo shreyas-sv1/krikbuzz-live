@@ -11,7 +11,51 @@ const WS_URL = API_URL.replace(/^http/, "ws");
 interface BallEvent {
   type: string;
   seq: number;
-  createdAt: string;
+  broadcastAt?: number;
+}
+
+// Use a monotonic local clock
+const clockStart = Date.now();
+const performanceStart = performance.now();
+
+function now() {
+  return clockStart +
+    performance.now() - performanceStart;
+}
+
+async function calibrateClock() {
+  let bestRTT = Infinity;
+  let offset = 0;
+
+  for (let i = 0; i < 7; i++) {
+    const before = now();
+
+    const response = await fetch(
+      `${API_URL}/api/time`,
+      { cache: "no-store" }
+    );
+
+    if (!response.ok) {
+      throw new Error("Clock calibration failed");
+    }
+
+    const data = await response.json();
+    const after = now();
+
+    const rtt = after - before;
+
+    if (rtt < bestRTT) {
+      bestRTT = rtt;
+
+      offset =
+        data.serverTime - (before + after) / 2;
+    }
+  }
+
+  return {
+    offset,
+    uncertainty: bestRTT / 2
+  };
 }
 
 async function getLastSeq(): Promise<number> {
@@ -42,9 +86,21 @@ async function testFanout() {
     Map<number, number>
   >();
 
-  const sourceTimes = new Map<number, number>();
+  const broadcastTimes = new Map<number, number>();
+
+  const gaps: string[] = [];
 
   try {
+    const clock = await calibrateClock();
+
+    console.log(
+      `Clock offset: ${clock.offset.toFixed(2)}ms`
+    );
+
+    console.log(
+      `Timing uncertainty: ±${clock.uncertainty.toFixed(2)}ms`
+    );
+
     const initialSeq = await getLastSeq();
 
     console.log(`Connecting ${CLIENT_COUNT} clients...`);
@@ -76,8 +132,9 @@ async function testFanout() {
               if (event.seq <= lastSeq) return;
 
               if (event.seq !== lastSeq + 1) {
-                console.error(
-                  `Client ${clientId}: sequence gap`
+                gaps.push(
+                  `Client ${clientId}: expected ` +
+                  `${lastSeq + 1}, received ${event.seq}`
                 );
               }
 
@@ -89,13 +146,17 @@ async function testFanout() {
 
               received.get(event.seq)!.set(
                 clientId,
-                Date.now()
+                now()
               );
 
-              sourceTimes.set(
-                event.seq,
-                new Date(event.createdAt).getTime()
-              );
+              if (
+                typeof event.broadcastAt === "number"
+              ) {
+                broadcastTimes.set(
+                  event.seq,
+                  event.broadcastAt
+                );
+              }
             });
           }
         )
@@ -109,12 +170,14 @@ async function testFanout() {
     const startSeq = await getLastSeq();
 
     console.log(
-      `Testing balls ${startSeq + 1} to ${startSeq + BALL_COUNT}`
+      `Testing balls ${startSeq + 1} to ` +
+      `${startSeq + BALL_COUNT}`
     );
 
-    const startedAt = Date.now();
+    const startedAt = now();
 
     let successful = 0;
+    let maximumLatency = 0;
 
     for (
       let seq = startSeq + 1;
@@ -124,7 +187,7 @@ async function testFanout() {
       while (
         (received.get(seq)?.size || 0) < CLIENT_COUNT
       ) {
-        if (Date.now() - startedAt > 90000) {
+        if (now() - startedAt > 90000) {
           throw new Error(
             `Timeout: Ball ${seq} reached only ` +
             `${received.get(seq)?.size || 0} clients`
@@ -140,25 +203,44 @@ async function testFanout() {
         ...received.get(seq)!.values()
       ];
 
+      const broadcastAt = broadcastTimes.get(seq);
+
+      if (broadcastAt === undefined) {
+        throw new Error(
+          `Missing broadcast timestamp for ball ${seq}`
+        );
+      }
+
       const spread =
         Math.max(...arrivals) - Math.min(...arrivals);
 
       const latency =
-        Math.max(...arrivals) - sourceTimes.get(seq)!;
+        Math.max(...arrivals) +
+        clock.offset -
+        broadcastAt;
+
+      const upperBound =
+        latency + clock.uncertainty;
 
       const passed =
-        Number.isFinite(latency) &&
-        latency >= 0 &&
-        latency < 1000 &&
+        Number.isFinite(upperBound) &&
+        upperBound >= 0 &&
+        upperBound < 1000 &&
         spread < 1000;
 
       if (passed) successful++;
 
+      maximumLatency = Math.max(
+        maximumLatency,
+        upperBound
+      );
+
       console.log(
         `Ball #${seq} | ` +
         `${arrivals.length}/${CLIENT_COUNT} clients | ` +
-        `Spread: ${spread}ms | ` +
-        `Latency: ${latency}ms | ` +
+        `Spread: ${spread.toFixed(1)}ms | ` +
+        `Latency estimate: ${latency.toFixed(1)}ms | ` +
+        `Upper bound: ${upperBound.toFixed(1)}ms | ` +
         `${passed ? "PASS" : "FAIL"}`
       );
     }
@@ -166,17 +248,33 @@ async function testFanout() {
     console.log("\n===== TEST RESULTS =====");
     console.log(`Clients: ${CLIENT_COUNT}`);
     console.log(`Balls tested: ${BALL_COUNT}`);
+
     console.log(
       `Deliveries received: ${CLIENT_COUNT * BALL_COUNT}`
     );
+
+    console.log(`Sequence gaps: ${gaps.length}`);
+
+    console.log(
+      `Maximum latency upper bound: ` +
+      `${maximumLatency.toFixed(1)}ms`
+    );
+
     console.log(
       `Balls passing latency target: ${successful}/${BALL_COUNT}`
     );
 
-    if (successful === BALL_COUNT) {
+    if (
+      successful === BALL_COUNT &&
+      gaps.length === 0
+    ) {
       console.log("50-client fan-out test PASSED!");
+
     } else {
       console.log("50-client fan-out test FAILED");
+
+      gaps.forEach(gap => console.error(gap));
+
       process.exitCode = 1;
     }
 
