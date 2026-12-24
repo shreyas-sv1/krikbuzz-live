@@ -3,7 +3,10 @@ import {
   generateCommentary,
   CommentaryBall
 } from "./commentaryService";
-import { broadcastMatchEvent } from "../websocket/hub";
+import {
+  broadcastMatchEvent,
+  hasActiveViewers
+} from "../websocket/hub";
 
 let running = false;
 
@@ -13,6 +16,10 @@ const INTERVAL_MS = 15000;
 export async function processCommentaryBatch(
   matchId: string = "demo"
 ) {
+  // Save AI quota when nobody is watching
+  if (!hasActiveViewers(matchId)) {
+    return;
+  }
   const result = await pool.query(
     `SELECT
        seq,

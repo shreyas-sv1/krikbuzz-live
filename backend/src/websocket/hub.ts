@@ -18,6 +18,21 @@ interface Client {
 }
 
 const clients = new Map<WebSocket, Client>();
+export function hasActiveViewers(
+  matchId: string
+): boolean {
+  for (const client of clients.values()) {
+    if (
+      client.matchId === matchId &&
+      client.socket.readyState === WebSocket.OPEN &&
+      !client.replaying
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 function sendBall(client: Client, ball: BallMessage) {
   if (client.socket.readyState !== WebSocket.OPEN) {

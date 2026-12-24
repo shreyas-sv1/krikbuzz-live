@@ -53,7 +53,8 @@ Expected JSON format:
 
   const response = await askAI(
     systemPrompt,
-    JSON.stringify(balls)
+    JSON.stringify(balls),
+    "commentary"
   );
 
   const cleaned = response

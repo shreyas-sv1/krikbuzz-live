@@ -139,7 +139,8 @@ Do not invent or modify any facts.
 
 Example:
 ["score", "top_scorer", "boundaries"]`,
-    JSON.stringify(facts)
+    JSON.stringify(facts),
+    "summary"
   );
 
   const cleaned = response
