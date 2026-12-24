@@ -12,6 +12,8 @@ import { initializeWebSocket } from "./websocket/hub";
 import authRoutes from "./routes/auth";
 import matchRoutes from "./routes/matches";
 
+import pushRoutes from "./routes/push";
+
 dotenv.config();
 
 const app = express();
@@ -131,6 +133,7 @@ app.get("/api/proxy-check", (req, res) => {
 
 // API routes
 app.use("/api/auth", authRoutes);
+app.use("/api/matches", pushRoutes);
 app.use("/api/matches", matchRoutes);
 
 // Create a shared HTTP server

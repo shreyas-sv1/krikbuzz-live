@@ -991,3 +991,21 @@ input::placeholder {
   font-size: 13px;
   line-height: 1.5;
 }
+.notification-panel {
+  margin-top: 16px;
+}
+
+.notification-panel .muted {
+  line-height: 1.5;
+  margin: 10px 0;
+}
+
+.notification-panel button {
+  min-height: 44px;
+  margin-top: 6px;
+}
+
+.notification-panel button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

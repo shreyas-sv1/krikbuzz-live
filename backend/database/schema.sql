@@ -95,3 +95,58 @@ ON chat_messages(user_id, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_chat_rate_limit
 ON chat_messages(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id BIGSERIAL PRIMARY KEY,
+
+    user_id INTEGER NOT NULL
+        REFERENCES users(id) ON DELETE CASCADE,
+
+    match_id TEXT NOT NULL
+        REFERENCES matches(id) ON DELETE CASCADE,
+
+    endpoint TEXT NOT NULL,
+
+    p256dh TEXT NOT NULL,
+
+    auth TEXT NOT NULL,
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    UNIQUE (match_id, endpoint)
+);
+
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_match
+ON push_subscriptions(match_id);
+
+CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user
+ON push_subscriptions(user_id);
+
+CREATE TABLE IF NOT EXISTS push_notification_events (
+    match_id TEXT NOT NULL
+        REFERENCES matches(id) ON DELETE CASCADE,
+
+    seq INTEGER NOT NULL,
+
+    kind TEXT NOT NULL CHECK (
+        kind IN (
+            'wicket',
+            'half_century',
+            'century',
+            'five_wickets'
+        )
+    ),
+
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+
+    PRIMARY KEY (match_id, seq, kind)
+);
+
+CREATE INDEX IF NOT EXISTS idx_balls_batter_milestones
+ON balls(match_id, cycle, innings, batter, seq);
+
+CREATE INDEX IF NOT EXISTS idx_balls_bowler_milestones
+ON balls(match_id, cycle, innings, bowler, seq)
+WHERE is_wicket = TRUE;

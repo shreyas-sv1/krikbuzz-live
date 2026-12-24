@@ -11,6 +11,9 @@ import { getLeaderboard } from "../services/predictionService";
 import {
   generateInningsSummary
 } from "../services/summaryService";
+import {
+  sendCricketNotifications
+} from "../services/notificationService";
 
 let running = false;
 let queue: Promise<void> = Promise.resolve();
@@ -24,6 +27,15 @@ export function simulateBall(
 
     // Broadcast the live delivery immediately
     broadcastBall(ball);
+    // Dispatch cricket milestone notifications
+    // asynchronously without delaying the live feed.
+    void sendCricketNotifications(ball)
+      .catch((error) => {
+        console.error(
+          "Cricket notification failed:",
+          error.message
+        );
+      });
 
     // Generate AI summary only when fans are watching
     if (

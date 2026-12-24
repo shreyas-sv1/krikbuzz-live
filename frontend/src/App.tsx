@@ -8,6 +8,7 @@ import Leaderboard from "./components/Leaderboard";
 import ChatPanel from "./components/ChatPanel";
 import AskPanel from "./components/AskPanel";
 import SummaryPanel from "./components/SummaryPanel";
+import NotificationButton from "./components/NotificationButton";
 
 import { apiFetch } from "./services/api";
 import { useLiveMatch } from "./hooks/useLiveMatch";
@@ -175,12 +176,18 @@ function App() {
         ) : (
           <div className="dashboard">
 
-            {/* Live Scoreboard */}
+            {/* Live Scoreboard and Notifications */}
             <div className="score-area">
               <Scoreboard
                 match={match}
                 balls={balls}
                 connection={connection}
+              />
+
+              <NotificationButton
+                matchId={match.id}
+                token={session?.token ?? null}
+                onRequireAuth={() => setShowAuth(true)}
               />
             </div>
 
