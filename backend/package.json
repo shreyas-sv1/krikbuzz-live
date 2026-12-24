@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "tsx --test src/engine/cricket.test.ts src/engine/prediction.test.ts",
+    "test": "tsx --test src/engine/cricket.test.ts src/engine/prediction.test.ts src/engine/milestones.test.ts",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",

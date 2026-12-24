@@ -1,6 +1,11 @@
 import webpush from "web-push";
 import { pool } from "../config/db";
 
+import {
+  crossedMilestone,
+  isFiveWicketHaul
+} from "../engine/milestones";
+
 interface NotificationBall {
   matchId: string;
   seq: number;
@@ -67,7 +72,7 @@ async function detectMilestones(
 
     const wickets = result.rows[0].wickets;
 
-    if (wickets === 5) {
+    if (isFiveWicketHaul(wickets))  {
       notifications.push({
         kind: "five_wickets",
 
@@ -107,7 +112,7 @@ async function detectMilestones(
       runs - ball.batterRuns;
 
     // Half-century crossed
-    if (previousRuns < 50 && runs >= 50) {
+    if (crossedMilestone(previousRuns, runs, 50)) {
       notifications.push({
         kind: "half_century",
 
@@ -119,7 +124,7 @@ async function detectMilestones(
     }
 
     // Century crossed
-    if (previousRuns < 100 && runs >= 100) {
+    if (crossedMilestone(previousRuns, runs, 100)) {
       notifications.push({
         kind: "century",
 
