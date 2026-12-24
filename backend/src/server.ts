@@ -15,6 +15,24 @@ import matchRoutes from "./routes/matches";
 dotenv.config();
 
 const app = express();
+
+const trustProxyHops = Number(
+  process.env.TRUST_PROXY_HOPS || 0
+);
+
+if (
+  !Number.isInteger(trustProxyHops) ||
+  trustProxyHops < 0 ||
+  trustProxyHops > 5
+) {
+  throw new Error("Invalid TRUST_PROXY_HOPS");
+}
+
+app.set(
+  "trust proxy",
+  trustProxyHops === 0 ? false : trustProxyHops
+);
+
 const PORT = Number(process.env.PORT || 8080);
 
 // CORS configuration
@@ -77,6 +95,37 @@ app.get("/api/time", (req, res) => {
 
   res.json({
     serverTime: Date.now()
+  });
+});
+app.get("/api/proxy-check", (req, res) => {
+  const forwarded = (
+    req.get("X-Forwarded-For") || ""
+  )
+    .split(",")
+    .map(ip => ip.trim())
+    .filter(Boolean);
+
+  const cloudflareIP =
+    req.get("CF-Connecting-IP")?.trim();
+
+  const index = cloudflareIP
+    ? forwarded.lastIndexOf(cloudflareIP)
+    : -1;
+
+  res.setHeader("Cache-Control", "no-store");
+
+  res.json({
+    configuredHops: trustProxyHops,
+    forwardedHops: forwarded.length,
+    matchingHopCount:
+      index >= 0
+        ? forwarded.length - index
+        : null,
+    clientIPMatches:
+      Boolean(
+        cloudflareIP &&
+        req.ip === cloudflareIP
+      )
   });
 });
 

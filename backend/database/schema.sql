@@ -92,3 +92,6 @@ ON chat_messages(match_id, created_at);
 
 CREATE INDEX IF NOT EXISTS idx_chat_rate_limit
 ON chat_messages(user_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_chat_rate_limit
+ON chat_messages(user_id, created_at);

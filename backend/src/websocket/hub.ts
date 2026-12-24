@@ -3,6 +3,11 @@ import WebSocket, { WebSocketServer } from "ws";
 import { pool } from "../config/db";
 import { getBallsSince } from "../services/matchService";
 
+const REPLAY_BATCH_SIZE = 200;
+const MAX_BUFFER_BYTES = 1024 * 1024;
+const REPLAY_BUFFER_BYTES = 256 * 1024;
+const REPLAY_WAIT_MS = 30000;
+
 interface BallMessage {
   type: "ball";
   matchId: string;
@@ -15,13 +20,15 @@ interface Client {
   matchId: string;
   lastSeq: number;
   replaying: boolean;
-  buffer: BallMessage[];
+  pendingSeq: number;
 }
 
 const clients = new Map<WebSocket, Client>();
+
 export function hasActiveViewers(
   matchId: string
 ): boolean {
+
   for (const client of clients.values()) {
     if (
       client.matchId === matchId &&
@@ -35,30 +42,85 @@ export function hasActiveViewers(
   return false;
 }
 
-function sendBall(client: Client, ball: BallMessage) {
-  if (client.socket.readyState !== WebSocket.OPEN) {
-    return;
-  }
+// Wait for a slow client's outgoing buffer to drain
+async function waitForReplayBuffer(
+  client: Client
+): Promise<boolean> {
 
-  // Prevent duplicate deliveries
-  if (ball.seq <= client.lastSeq) {
-    return;
-  }
+  const startedAt = Date.now();
 
-  // Reconnect if a sequence is missing
-  if (
-    ball.seq !== client.lastSeq + 1 ||
-    client.socket.bufferedAmount > 1024 * 1024
+  while (
+    client.socket.bufferedAmount > REPLAY_BUFFER_BYTES
   ) {
-    client.socket.close(1013, "Reconnect required");
-    return;
+    if (
+      client.socket.readyState !== WebSocket.OPEN
+    ) {
+      return false;
+    }
+
+    if (
+      Date.now() - startedAt > REPLAY_WAIT_MS
+    ) {
+      client.socket.close(
+        1013,
+        "Replay connection too slow"
+      );
+
+      return false;
+    }
+
+    await new Promise(
+      resolve => setTimeout(resolve, 25)
+    );
   }
 
-  client.socket.send(JSON.stringify(ball));
-  client.lastSeq = ball.seq;
+  return client.socket.readyState === WebSocket.OPEN;
 }
 
-// Broadcast a new delivery to connected fans
+function sendBall(
+  client: Client,
+  ball: BallMessage
+): boolean {
+
+  if (
+    client.socket.readyState !== WebSocket.OPEN
+  ) {
+    return false;
+  }
+
+  // Ignore duplicate deliveries
+  if (ball.seq <= client.lastSeq) {
+    return true;
+  }
+
+  // Protect sequence consistency and memory
+  if (
+    ball.seq !== client.lastSeq + 1 ||
+    client.socket.bufferedAmount > MAX_BUFFER_BYTES
+  ) {
+    client.socket.close(
+      1013,
+      "Reconnect required"
+    );
+
+    return false;
+  }
+
+  try {
+    client.socket.send(JSON.stringify(ball));
+
+    client.lastSeq = ball.seq;
+
+    return true;
+
+  } catch {
+    client.socket.terminate();
+
+    return false;
+  }
+}
+
+// Broadcast a live delivery
 export function broadcastBall(ball: BallMessage) {
   const message = {
     ...ball,
@@ -66,16 +128,25 @@ export function broadcastBall(ball: BallMessage) {
   };
 
   for (const client of clients.values()) {
-    if (client.matchId !== ball.matchId) continue;
+    if (client.matchId !== ball.matchId) {
+      continue;
+    }
 
     if (client.replaying) {
-      client.buffer.push(message);
+      // Record the latest sequence without storing
+      // an unlimited array of live balls in memory
+      client.pendingSeq = Math.max(
+        client.pendingSeq,
+        ball.seq
+      );
+
     } else {
       sendBall(client, message);
     }
   }
 }
 
+// Initialize WebSocket hub
 export function initializeWebSocket(server: Server) {
   const wss = new WebSocketServer({
     server,
@@ -83,6 +154,7 @@ export function initializeWebSocket(server: Server) {
   });
 
   wss.on("connection", async (socket, request) => {
+
     socket.on("close", () => {
       clients.delete(socket);
     });
@@ -97,8 +169,12 @@ export function initializeWebSocket(server: Server) {
         "http://localhost"
       );
 
-      const matchId = url.searchParams.get("matchId") || "demo";
-      const rawSince = url.searchParams.get("since") || "0";
+      const matchId =
+        url.searchParams.get("matchId") || "demo";
+
+      const rawSince =
+        url.searchParams.get("since") || "0";
+
       const since = Number(rawSince);
 
       if (
@@ -106,7 +182,11 @@ export function initializeWebSocket(server: Server) {
         !Number.isSafeInteger(since) ||
         since > 2147483647
       ) {
-        socket.close(1008, "Invalid sequence");
+        socket.close(
+          1008,
+          "Invalid sequence"
+        );
+
         return;
       }
 
@@ -115,14 +195,16 @@ export function initializeWebSocket(server: Server) {
         matchId,
         lastSeq: since,
         replaying: true,
-        buffer: []
+        pendingSeq: since
       };
 
-      // Register before retrieving historical balls
+      // Register before loading history
       clients.set(socket, client);
 
       const result = await pool.query(
-        "SELECT last_seq FROM matches WHERE id = $1",
+        `SELECT last_seq
+         FROM matches
+         WHERE id = $1`,
         [matchId]
       );
 
@@ -131,39 +213,106 @@ export function initializeWebSocket(server: Server) {
         return;
       }
 
-      const latestSeq = result.rows[0].last_seq;
+      const latestSeq = Number(
+        result.rows[0].last_seq
+      );
 
       if (since > latestSeq) {
-        socket.close(1008, "Invalid sequence");
+        socket.close(
+          1008,
+          "Invalid sequence"
+        );
+
         return;
       }
 
-      // Replay previously missed deliveries
-      const missedBalls = await getBallsSince(
-        matchId,
-        since,
-        latestSeq
+      // Include balls generated during initialization
+      let targetSeq = Math.max(
+        latestSeq,
+        client.pendingSeq
       );
 
-      for (const ball of missedBalls) {
-        sendBall(client, ball);
+      // Replay history in smaller database batches
+      while (client.lastSeq < targetSeq) {
+
+        if (
+          socket.readyState !== WebSocket.OPEN
+        ) {
+          return;
+        }
+
+        const batchEnd = Math.min(
+          targetSeq,
+          client.lastSeq + REPLAY_BATCH_SIZE
+        );
+
+        const missedBalls = await getBallsSince(
+          matchId,
+          client.lastSeq,
+          batchEnd
+        );
+
+        if (!missedBalls.length) {
+          socket.close(
+            1013,
+            "Replay sequence unavailable"
+          );
+
+          return;
+        }
+
+        for (const ball of missedBalls) {
+
+          if (
+            client.socket.bufferedAmount >
+            REPLAY_BUFFER_BYTES
+          ) {
+            const writable =
+              await waitForReplayBuffer(client);
+
+            if (!writable) {
+              return;
+            }
+          }
+
+          if (!sendBall(client, ball)) {
+            return;
+          }
+        }
+
+        if (client.lastSeq !== batchEnd) {
+          socket.close(
+            1013,
+            "Replay sequence incomplete"
+          );
+
+          return;
+        }
+
+        // Catch up with balls created during replay
+        targetSeq = Math.max(
+          latestSeq,
+          client.pendingSeq
+        );
       }
 
-      // Deliver balls generated during replay
-      client.buffer.sort((a, b) => a.seq - b.seq);
-
-      for (const ball of client.buffer) {
-        sendBall(client, ball);
-      }
-
-      client.buffer = [];
+      // Historical replay completed
       client.replaying = false;
 
-      console.log(`WebSocket connected: ${matchId}`);
+      console.log(
+        `WebSocket connected: ${matchId}`
+      );
 
     } catch (error) {
-      console.error("WebSocket error:", error);
-      socket.close(1011, "Connection failed");
+      console.error(
+        "WebSocket error:",
+        error
+      );
+
+      socket.close(
+        1011,
+        "Connection failed"
+      );
     }
   });
 
@@ -171,6 +320,8 @@ export function initializeWebSocket(server: Server) {
 
   return wss;
 }
+
+// Broadcast chat, leaderboard, commentary and summaries
 export function broadcastMatchEvent(
   matchId: string,
   event: Record<string, unknown>
@@ -179,15 +330,28 @@ export function broadcastMatchEvent(
 
   for (const client of clients.values()) {
     if (
-      client.matchId === matchId &&
-      client.socket.readyState === WebSocket.OPEN
+      client.matchId !== matchId ||
+      client.socket.readyState !== WebSocket.OPEN
     ) {
-      if (client.socket.bufferedAmount > 1024 * 1024) {
-        client.socket.close(1013, "Reconnect required");
-        continue;
-      }
+      continue;
+    }
 
+    if (
+      client.socket.bufferedAmount > MAX_BUFFER_BYTES
+    ) {
+      client.socket.close(
+        1013,
+        "Reconnect required"
+      );
+
+      continue;
+    }
+
+    try {
       client.socket.send(message);
+
+    } catch {
+      client.socket.terminate();
     }
   }
 }

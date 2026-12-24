@@ -1,8 +1,26 @@
 import { askAI } from "./aiService";
 
+// Basic abusive-language filter
+function containsObviousAbuse(text: string): boolean {
+  const normalized = text
+    .normalize("NFKC")
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .toLowerCase();
+
+  const abusivePattern =
+    /\b(idiot|moron|fuck\w*|bastard|asshole|bitch|kill\s+yourself)\b/i;
+
+  return abusivePattern.test(normalized);
+}
+
 export async function moderateMessage(
   text: string
 ): Promise<boolean> {
+
+  // Block obvious abuse without consuming AI quota
+  if (containsObviousAbuse(text)) {
+    return false;
+  }
 
   const systemPrompt = `
 You are a content moderator for a cricket fan chat.
