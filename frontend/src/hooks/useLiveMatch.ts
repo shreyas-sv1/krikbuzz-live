@@ -81,17 +81,8 @@ export function useLiveMatch(matchId = "demo") {
 
     let replayThrough = lastSeq;
 
-    setSnapshot(current);
-    setMessages([]);
-    setLeaderboard([]);
-    setSummaries([]);
-    setSummaryLoading(true);
-    setSummaryError("");
-    setError("");
-
-    setConnection(
-      navigator.onLine ? "connecting" : "offline"
-    );
+    let initialized = false;
+    const MAX_INITIAL_REPLAY = 300;
 
     // Save at most once every 500ms during replay
     function scheduleCacheSave() {
@@ -335,9 +326,10 @@ export function useLiveMatch(matchId = "demo") {
             balls: current.balls.map((ball) =>
               ball.seq === event.seq
                 ? {
-                    ...ball,
-                    commentary: event.commentary
-                  }
+                  ...ball,
+                  commentary: event.commentary,
+                  commentarySource: "ai" as const
+                }
                 : ball
             )
           };
@@ -402,19 +394,24 @@ export function useLiveMatch(matchId = "demo") {
         }
 
         replayThrough = currentMatch.lastSeq;
+        const staleSnapshot =
+          !initialized &&
+          current !== null &&
+          currentMatch.lastSeq -
+          current.match.lastSeq > MAX_INITIAL_REPLAY;
 
         // Fetch recent history on first visit,
         // or if the server sequence was reset.
         if (
           !current ||
+          staleSnapshot ||
           current.match.lastSeq >
-            currentMatch.lastSeq
+          currentMatch.lastSeq
         ) {
           const history = await apiFetch<{
             balls: Ball[];
           }>(
-            `/api/matches/${matchId}/balls?since=${
-              Math.max(0, currentMatch.lastSeq - 60)
+            `/api/matches/${matchId}/balls?since=${Math.max(0, currentMatch.lastSeq - 60)
             }`,
             {
               signal: AbortSignal.timeout(15000)
@@ -427,7 +424,7 @@ export function useLiveMatch(matchId = "demo") {
 
           const updatedMatch =
             latest &&
-            latest.seq >= currentMatch.lastSeq
+              latest.seq >= currentMatch.lastSeq
               ? applyBall(currentMatch, latest)
               : currentMatch;
 
@@ -444,7 +441,8 @@ export function useLiveMatch(matchId = "demo") {
           lastSeq = current.match.lastSeq;
         }
 
-        connect();
+        initialized = true;
+        connect();;
 
       } catch (err) {
         if (stopped) return;

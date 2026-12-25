@@ -14,23 +14,26 @@ function getBallLabel(ball: Ball) {
 }
 
 function getCommentary(ball: Ball) {
-  if (ball.commentary) return ball.commentary;
+  if (ball.commentary) {
+    return ball.commentary;
+  }
 
   if (ball.isWicket) {
     return `Wicket! ${ball.batter} is dismissed.`;
   }
 
   if (!ball.isLegal) {
-    return `${ball.bowler} delivers a ${ball.extrasType}.`;
+    return `${ball.bowler} delivers an illegal ball.`;
   }
 
   if (ball.batterRuns === 0) {
     return `Dot ball to ${ball.batter}.`;
   }
 
-  return `${ball.batter} scores ${ball.batterRuns} ${
-    ball.batterRuns === 1 ? "run" : "runs"
-  }.`;
+  return (
+    `${ball.batter} scores ${ball.batterRuns} ` +
+    `${ball.batterRuns === 1 ? "run" : "runs"}.`
+  );
 }
 
 export default function BallFeed({
@@ -38,9 +41,10 @@ export default function BallFeed({
   match
 }: Props) {
   const recent = balls
-    .filter((ball) =>
-      ball.cycle === match.cycle &&
-      ball.innings === match.innings
+    .filter(
+      ball =>
+        ball.cycle === match.cycle &&
+        ball.innings === match.innings
     )
     .slice(-30)
     .reverse();
@@ -49,6 +53,7 @@ export default function BallFeed({
     <section className="panel commentary-panel">
       <div className="section-heading">
         <h2>Ball-by-ball</h2>
+
         <span className="live-indicator">
           Live commentary
         </span>
@@ -62,12 +67,19 @@ export default function BallFeed({
 
       <div className="commentary-list" role="log">
         {recent.map((ball) => (
-          <article className="commentary-item" key={ball.seq}>
+          <article
+            className="commentary-item"
+            key={ball.seq}
+          >
             <div
               className={`outcome-badge ${
-                ball.isWicket ? "wicket" :
-                ball.batterRuns >= 4 ? "boundary" :
-                ball.extras ? "extra" : ""
+                ball.isWicket
+                  ? "wicket"
+                  : ball.batterRuns >= 4
+                    ? "boundary"
+                    : ball.extras
+                      ? "extra"
+                      : ""
               }`}
             >
               {getBallLabel(ball)}
@@ -75,7 +87,10 @@ export default function BallFeed({
 
             <div className="commentary-content">
               <div className="commentary-meta">
-                <strong>{ball.score.overs} overs</strong>
+                <strong>
+                  {ball.score.overs} overs
+                </strong>
+
                 <span>
                   {ball.bowler} to {ball.batter}
                 </span>
@@ -84,8 +99,12 @@ export default function BallFeed({
               <p>{getCommentary(ball)}</p>
 
               <small>
-                Score: {ball.score.runs}/{ball.score.wickets}
-                {ball.commentary && " · AI commentary"}
+                Score: {ball.score.runs}/
+                {ball.score.wickets}
+
+                {ball.commentarySource === "ai"
+                  ? " · ✦ AI commentary"
+                  : " · Instant commentary"}
               </small>
             </div>
           </article>

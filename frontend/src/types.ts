@@ -53,6 +53,7 @@ export interface Ball {
   score: Score;
   commentary: string | null;
   createdAt: string;
+  commentarySource?: "ai" | "template";
 }
 
 export type PredictionBucket = "0-5" | "6-10" | "11+";

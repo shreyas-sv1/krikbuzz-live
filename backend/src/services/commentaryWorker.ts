@@ -72,7 +72,8 @@ export async function processCommentaryBatch(
         type: "commentary",
         matchId,
         seq: item.seq,
-        commentary: item.commentary
+        commentary: item.commentary,
+        commentarySource: "ai"
       });
     }
   }

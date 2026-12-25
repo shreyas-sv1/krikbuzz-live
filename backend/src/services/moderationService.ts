@@ -1,7 +1,28 @@
+import { createHash } from "node:crypto";
 import { askAI } from "./aiService";
 
+interface CachedDecision {
+  allowed: boolean;
+  expiresAt: number;
+}
+
+const CACHE_TTL = 6 * 60 * 60 * 1000;
+const MAX_CACHE_SIZE = 1000;
+
+const moderationCache = new Map<
+  string,
+  CachedDecision
+>();
+
+const inFlight = new Map<
+  string,
+  Promise<boolean>
+>();
+
 // Basic abusive-language filter
-function containsObviousAbuse(text: string): boolean {
+function containsObviousAbuse(
+  text: string
+): boolean {
   const normalized = text
     .normalize("NFKC")
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
@@ -13,16 +34,37 @@ function containsObviousAbuse(text: string): boolean {
   return abusivePattern.test(normalized);
 }
 
-export async function moderateMessage(
-  text: string
-): Promise<boolean> {
+// Cache exact messages without storing their raw text
+function getCacheKey(text: string) {
+  return createHash("sha256")
+    .update(text)
+    .digest("hex");
+}
 
-  // Block obvious abuse without consuming AI quota
-  if (containsObviousAbuse(text)) {
-    return false;
+function saveDecision(
+  key: string,
+  allowed: boolean
+) {
+  moderationCache.delete(key);
+
+  moderationCache.set(key, {
+    allowed,
+    expiresAt: Date.now() + CACHE_TTL
+  });
+
+  while (
+    moderationCache.size > MAX_CACHE_SIZE
+  ) {
+    const oldest =
+      moderationCache.keys().next();
+
+    if (oldest.done) break;
+
+    moderationCache.delete(oldest.value);
   }
+}
 
-  const systemPrompt = `
+const systemPrompt = `
 You are a content moderator for a cricket fan chat.
 
 Classify the supplied chat message.
@@ -51,12 +93,17 @@ ALLOW or BLOCK.
 Do not provide explanations.
 `;
 
+async function evaluateMessage(
+  text: string
+): Promise<boolean> {
   const response = await askAI(
     systemPrompt,
-    JSON.stringify({ message: text })
+    JSON.stringify({ message: text }),
+    "interactive"
   );
 
-  const decision = response.trim().toUpperCase();
+  const decision =
+    response.trim().toUpperCase();
 
   if (decision === "ALLOW") {
     return true;
@@ -66,5 +113,52 @@ Do not provide explanations.
     return false;
   }
 
-  throw new Error("Invalid AI moderation response");
+  throw new Error(
+    "Invalid AI moderation response"
+  );
+}
+
+export async function moderateMessage(
+  text: string
+): Promise<boolean> {
+
+  // Block obvious abuse without an AI request
+  if (containsObviousAbuse(text)) {
+    return false;
+  }
+
+  const key = getCacheKey(text);
+
+  const cached = moderationCache.get(key);
+
+  // Reuse successful AI moderation decisions
+  if (cached) {
+    if (cached.expiresAt > Date.now()) {
+      return cached.allowed;
+    }
+
+    moderationCache.delete(key);
+  }
+
+  // Simultaneous identical messages share one AI request
+  const pending = inFlight.get(key);
+
+  if (pending) {
+    return pending;
+  }
+
+  const request = evaluateMessage(text);
+
+  inFlight.set(key, request);
+
+  try {
+    const allowed = await request;
+
+    saveDecision(key, allowed);
+
+    return allowed;
+
+  } finally {
+    inFlight.delete(key);
+  }
 }

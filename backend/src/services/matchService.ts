@@ -1,7 +1,18 @@
 import { pool } from "../config/db";
-import { playBall, MatchState } from "../engine/matchEngine";
-import { initialBattingState } from "../engine/batting";
+import {
+  playBall,
+  MatchState
+} from "../engine/matchEngine";
+
+import {
+  initialBattingState
+} from "../engine/batting";
+
 import { settleOver } from "./predictionService";
+
+import {
+  fallbackCommentary
+} from "./commentaryTemplates";
 
 export async function playAndStoreBall(
   matchId: string = "demo"
@@ -37,6 +48,7 @@ export async function playAndStoreBall(
       status: match.status,
       teamOne: match.team_one,
       teamTwo: match.team_two,
+
       batting: {
         ...initialBattingState(),
         ...match.engine_state
@@ -45,13 +57,17 @@ export async function playAndStoreBall(
 
     const { ball, nextState } = playBall(state);
 
+    // Immediate data-grounded commentary
+    const commentary =
+      fallbackCommentary(ball);
+
     // Save the delivery
     const savedBall = await client.query(
       `INSERT INTO balls (
-        match_id, seq, cycle, innings, over_number,
-        batter, bowler, batter_runs, extras,
-        extras_type, total_runs, is_wicket,
-        is_legal, score
+        match_id, seq, cycle, innings,
+        over_number, batter, bowler,
+        batter_runs, extras, extras_type,
+        total_runs, is_wicket, is_legal, score
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7,
         $8, $9, $10, $11, $12, $13, $14
@@ -102,11 +118,15 @@ export async function playAndStoreBall(
         JSON.stringify(nextState.batting)
       ]
     );
+
     const overCompleted =
       ball.isLegal &&
       ball.score.legalBalls % 6 === 0;
 
-    if (overCompleted || ball.score.inningsEnded) {
+    if (
+      overCompleted ||
+      ball.score.inningsEnded
+    ) {
       await settleOver(
         client,
         ball.matchId,
@@ -116,11 +136,13 @@ export async function playAndStoreBall(
         ball.score.inningsEnded
       );
     }
+
     await client.query("COMMIT");
 
     return {
       ...ball,
-      commentary: null,
+      commentary,
+      commentarySource: "template" as const,
       createdAt: savedBall.rows[0].created_at
     };
 
@@ -140,36 +162,56 @@ export async function getBallsSince(
 ) {
   const result = until === undefined
     ? await pool.query(
-      `SELECT * FROM balls
+        `SELECT * FROM balls
          WHERE match_id = $1 AND seq > $2
          ORDER BY seq ASC`,
-      [matchId, since]
-    )
+        [matchId, since]
+      )
     : await pool.query(
-      `SELECT * FROM balls
+        `SELECT * FROM balls
          WHERE match_id = $1
            AND seq > $2 AND seq <= $3
          ORDER BY seq ASC`,
-      [matchId, since, until]
-    );
+        [matchId, since, until]
+      );
 
-  return result.rows.map((row) => ({
-    type: "ball" as const,
-    matchId: row.match_id,
-    seq: row.seq,
-    cycle: row.cycle,
-    innings: row.innings,
-    over: row.over_number,
-    batter: row.batter,
-    bowler: row.bowler,
-    batterRuns: row.batter_runs,
-    extras: row.extras,
-    extrasType: row.extras_type,
-    totalRuns: row.total_runs,
-    isWicket: row.is_wicket,
-    isLegal: row.is_legal,
-    score: row.score,
-    commentary: row.commentary,
-    createdAt: row.created_at
-  }));
+  return result.rows.map((row) => {
+    const ball = {
+      type: "ball" as const,
+      matchId: row.match_id,
+      seq: row.seq,
+      cycle: row.cycle,
+      innings: row.innings,
+      over: row.over_number,
+      batter: row.batter,
+      bowler: row.bowler,
+      batterRuns: row.batter_runs,
+      extras: row.extras,
+      extrasType: row.extras_type,
+      totalRuns: row.total_runs,
+      isWicket: row.is_wicket,
+      isLegal: row.is_legal,
+      score: row.score,
+      createdAt: row.created_at
+    };
+
+    const storedCommentary =
+      typeof row.commentary === "string" &&
+      row.commentary.trim()
+        ? row.commentary
+        : null;
+
+    return {
+      ...ball,
+
+      commentary:
+        storedCommentary ??
+        fallbackCommentary(ball),
+
+      commentarySource:
+        storedCommentary !== null
+          ? "ai" as const
+          : "template" as const
+    };
+  });
 }
