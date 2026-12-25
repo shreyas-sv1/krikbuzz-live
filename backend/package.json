@@ -14,7 +14,8 @@
     "db:admin": "tsx src/seed-admin.ts",
     "test:fanout": "tsx src/test-fanout.ts",
     "test:ws": "tsx src/test-ws.ts",
-    "test:contract": "tsx --test src/contract.test.ts"
+    "test:contract": "tsx --test src/contract.test.ts",
+    "test:concurrency": "tsx --test src/concurrency.test.ts"
   },
   "keywords": [],
   "author": "",
