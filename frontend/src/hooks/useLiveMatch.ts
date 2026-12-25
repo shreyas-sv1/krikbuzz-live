@@ -31,6 +31,10 @@ interface ScoreSnapshot {
   savedAt: number;
 }
 
+const MAX_DISPLAY_BALLS = 60;
+const REPLAY_RENDER_INTERVAL = 100;
+const CACHE_SAVE_INTERVAL = 500;
+
 export function useLiveMatch(matchId = "demo") {
   const [snapshot, setSnapshot] =
     useState<ScoreSnapshot | null>(
@@ -72,6 +76,9 @@ export function useLiveMatch(matchId = "demo") {
     let cacheTimer:
       ReturnType<typeof setTimeout> | undefined;
 
+    let renderTimer:
+      ReturnType<typeof setTimeout> | undefined;
+
     let stopped = false;
     let retryDelay = 1000;
 
@@ -81,10 +88,7 @@ export function useLiveMatch(matchId = "demo") {
 
     let replayThrough = lastSeq;
 
-    let initialized = false;
-    const MAX_INITIAL_REPLAY = 300;
-
-    // Save at most once every 500ms during replay
+    // Save the latest processed sequence and scorecard.
     function scheduleCacheSave() {
       if (cacheTimer !== undefined) return;
 
@@ -97,21 +101,52 @@ export function useLiveMatch(matchId = "demo") {
             current.balls
           );
         }
-      }, 500);
+      }, CACHE_SAVE_INTERVAL);
     }
 
-    // Publish score and feed together
+    // Immediately publish the latest snapshot.
+    function flushSnapshot() {
+      if (renderTimer !== undefined) {
+        clearTimeout(renderTimer);
+        renderTimer = undefined;
+      }
+
+      if (current && !stopped) {
+        setSnapshot(current);
+      }
+    }
+
+    // Limit React renders during large historical replays.
+    function scheduleSnapshotRender() {
+      if (renderTimer !== undefined) return;
+
+      renderTimer = setTimeout(() => {
+        renderTimer = undefined;
+
+        if (current && !stopped) {
+          setSnapshot(current);
+        }
+      }, REPLAY_RENDER_INTERVAL);
+    }
+
+    // Process every delivery while retaining only
+    // the most recent balls for display.
     function publishSnapshot(
       updatedMatch: Match,
-      updatedBalls: Ball[]
+      updatedBalls: Ball[],
+      replaying = false
     ) {
       current = {
         match: updatedMatch,
-        balls: updatedBalls.slice(-60),
+        balls: updatedBalls.slice(-MAX_DISPLAY_BALLS),
         savedAt: Date.now()
       };
 
-      setSnapshot(current);
+      if (replaying) {
+        scheduleSnapshotRender();
+      } else {
+        flushSnapshot();
+      }
 
       scheduleCacheSave();
     }
@@ -189,7 +224,9 @@ export function useLiveMatch(matchId = "demo") {
             `/api/matches/${matchId}/chat`
           ),
 
-          apiFetch<{ leaderboard: LeaderboardEntry[] }>(
+          apiFetch<{
+            leaderboard: LeaderboardEntry[];
+          }>(
             `/api/matches/${matchId}/leaderboard`
           )
         ]);
@@ -247,7 +284,7 @@ export function useLiveMatch(matchId = "demo") {
       socket = ws;
 
       ws.onopen = () => {
-        if (stopped) return;
+        if (stopped || socket !== ws) return;
 
         setConnection(
           lastSeq >= replayThrough
@@ -263,7 +300,7 @@ export function useLiveMatch(matchId = "demo") {
       };
 
       ws.onmessage = ({ data }) => {
-        if (stopped) return;
+        if (stopped || socket !== ws) return;
 
         let event: LiveEvent;
 
@@ -274,25 +311,57 @@ export function useLiveMatch(matchId = "demo") {
         }
 
         if (event.type === "ball") {
+          // Ignore duplicate deliveries.
           if (event.seq <= lastSeq) return;
 
-          // Reconnect if a delivery is missing
+          // Never skip a missing delivery.
           if (
             event.seq !== lastSeq + 1 ||
             !current
           ) {
+            console.warn(
+              "Sequence gap detected.",
+              {
+                expected: lastSeq + 1,
+                received: event.seq
+              }
+            );
+
             ws.close();
             return;
           }
 
-          publishSnapshot(
-            applyBall(current.match, event),
-            [...current.balls, event]
-          );
+          const wasReplaying =
+            lastSeq < replayThrough;
 
+          const stillReplaying =
+            event.seq < replayThrough;
+
+          const updatedMatch =
+            applyBall(current.match, event);
+
+          const updatedBalls = [
+            ...current.balls,
+            event
+          ];
+
+          // Advance only after a correctly ordered ball.
           lastSeq = event.seq;
 
-          if (lastSeq >= replayThrough) {
+          publishSnapshot(
+            updatedMatch,
+            updatedBalls,
+            stillReplaying
+          );
+
+          if (
+            wasReplaying &&
+            !stillReplaying
+          ) {
+            console.info(
+              `Replay caught up to sequence ${lastSeq}`
+            );
+
             setConnection("live");
           }
         }
@@ -326,15 +395,20 @@ export function useLiveMatch(matchId = "demo") {
             balls: current.balls.map((ball) =>
               ball.seq === event.seq
                 ? {
-                  ...ball,
-                  commentary: event.commentary,
-                  commentarySource: "ai" as const
-                }
+                    ...ball,
+                    commentary: event.commentary,
+                    commentarySource: "ai" as const
+                  }
                 : ball
             )
           };
 
-          setSnapshot(current);
+          if (lastSeq < replayThrough) {
+            scheduleSnapshotRender();
+          } else {
+            flushSnapshot();
+          }
+
           scheduleCacheSave();
         }
 
@@ -351,9 +425,12 @@ export function useLiveMatch(matchId = "demo") {
       };
 
       ws.onclose = () => {
-        if (stopped) return;
+        if (stopped || socket !== ws) return;
 
         socket = undefined;
+
+        // Preserve the last successfully processed ball.
+        flushSnapshot();
 
         setConnection(
           navigator.onLine
@@ -394,25 +471,26 @@ export function useLiveMatch(matchId = "demo") {
         }
 
         replayThrough = currentMatch.lastSeq;
-        const staleSnapshot =
-          !initialized &&
-          current !== null &&
-          currentMatch.lastSeq -
-          current.match.lastSeq > MAX_INITIAL_REPLAY;
 
-        // Fetch recent history on first visit,
-        // or if the server sequence was reset.
+        // Fetch recent history only on a first visit
+        // or when the server sequence has been reset.
+        //
+        // Returning users with a valid cached sequence
+        // always receive complete missed-ball replay.
         if (
           !current ||
-          staleSnapshot ||
           current.match.lastSeq >
-          currentMatch.lastSeq
+            currentMatch.lastSeq
         ) {
+          const since = Math.max(
+            0,
+            currentMatch.lastSeq - MAX_DISPLAY_BALLS
+          );
+
           const history = await apiFetch<{
             balls: Ball[];
           }>(
-            `/api/matches/${matchId}/balls?since=${Math.max(0, currentMatch.lastSeq - 60)
-            }`,
+            `/api/matches/${matchId}/balls?since=${since}`,
             {
               signal: AbortSignal.timeout(15000)
             }
@@ -424,7 +502,7 @@ export function useLiveMatch(matchId = "demo") {
 
           const updatedMatch =
             latest &&
-              latest.seq >= currentMatch.lastSeq
+            latest.seq >= currentMatch.lastSeq
               ? applyBall(currentMatch, latest)
               : currentMatch;
 
@@ -436,13 +514,28 @@ export function useLiveMatch(matchId = "demo") {
           lastSeq = updatedMatch.lastSeq;
 
         } else {
-          // Resume from the cached sequence.
-          // WebSocket will replay missed deliveries.
+          // Resume from the last successfully processed
+          // sequence, regardless of the replay gap.
           lastSeq = current.match.lastSeq;
+
+          const missedBalls =
+            currentMatch.lastSeq - lastSeq;
+
+          if (missedBalls > 0) {
+            console.info(
+              `Recovering ${missedBalls} missed deliveries`,
+              {
+                since: lastSeq,
+                through: currentMatch.lastSeq
+              }
+            );
+
+            setConnection("reconnecting");
+          }
         }
 
-        initialized = true;
-        connect();;
+        // The server handles ordered, paginated replay.
+        connect();
 
       } catch (err) {
         if (stopped) return;
@@ -477,6 +570,10 @@ export function useLiveMatch(matchId = "demo") {
       stopped = true;
 
       clearTimeout(timer);
+
+      if (renderTimer !== undefined) {
+        clearTimeout(renderTimer);
+      }
 
       if (cacheTimer !== undefined) {
         clearTimeout(cacheTimer);
