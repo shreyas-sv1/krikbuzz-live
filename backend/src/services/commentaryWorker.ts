@@ -1,8 +1,12 @@
 import { pool } from "../config/db";
+
 import {
   generateCommentary,
-  CommentaryBall
+  type CommentaryBall
 } from "./commentaryService";
+
+import { AIQuotaError } from "./aiBudget";
+
 import {
   broadcastMatchEvent,
   hasActiveViewers
@@ -10,16 +14,18 @@ import {
 
 let running = false;
 
-const BATCH_SIZE = 10;
-const INTERVAL_MS = 15000;
+const BATCH_SIZE = 20;
+const INTERVAL_MS = 45000;
+const ERROR_BACKOFF_MS = 60000;
 
 export async function processCommentaryBatch(
   matchId: string = "demo"
 ) {
-  // Save AI quota when nobody is watching
+  // Preserve AI quota when nobody is watching.
   if (!hasActiveViewers(matchId)) {
     return;
   }
+
   const result = await pool.query(
     `SELECT
        seq,
@@ -33,10 +39,14 @@ export async function processCommentaryBatch(
        total_runs AS "totalRuns",
        is_wicket AS "isWicket",
        is_legal AS "isLegal"
+
      FROM balls
+
      WHERE match_id = $1
        AND commentary IS NULL
+
      ORDER BY seq DESC
+
      LIMIT $2`,
     [matchId, BATCH_SIZE]
   );
@@ -48,38 +58,60 @@ export async function processCommentaryBatch(
   const balls: CommentaryBall[] =
     result.rows.reverse();
 
-  const commentaries = await generateCommentary(
-    balls
+  // AI runs independently of the live simulator.
+  const commentaries =
+    await generateCommentary(balls);
+
+  if (!commentaries.length) {
+    return;
+  }
+
+  const sequences = commentaries.map(
+    item => item.seq
   );
 
-  for (const item of commentaries) {
-    const updated = await pool.query(
-      `UPDATE balls
-       SET commentary = $3
-       WHERE match_id = $1
-         AND seq = $2
-         AND commentary IS NULL
-       RETURNING seq`,
-      [
-        matchId,
-        item.seq,
-        item.commentary
-      ]
-    );
+  const texts = commentaries.map(
+    item => item.commentary
+  );
 
-    if (updated.rowCount) {
-      broadcastMatchEvent(matchId, {
-        type: "commentary",
-        matchId,
-        seq: item.seq,
-        commentary: item.commentary,
-        commentarySource: "ai"
-      });
-    }
+  // Persist all accepted commentary in one query.
+  // Existing AI commentary is never overwritten.
+  const updated = await pool.query(
+    `UPDATE balls AS b
+
+     SET commentary = incoming.commentary
+
+     FROM UNNEST(
+       $2::integer[],
+       $3::text[]
+     ) AS incoming(seq, commentary)
+
+     WHERE b.match_id = $1
+       AND b.seq = incoming.seq
+       AND b.commentary IS NULL
+
+     RETURNING b.seq, b.commentary`,
+    [
+      matchId,
+      sequences,
+      texts
+    ]
+  );
+
+  // Persist first, then notify connected fans.
+  for (const item of updated.rows) {
+    broadcastMatchEvent(matchId, {
+      type: "commentary",
+      matchId,
+      seq: item.seq,
+      commentary: item.commentary,
+      commentarySource: "ai"
+    });
   }
 
   console.log(
-    `AI commentary generated for ${commentaries.length} balls`
+    `AI commentary generated for ${updated.rowCount ?? 0} ` +
+    `of ${balls.length} balls`
   );
 }
 
@@ -91,23 +123,42 @@ export function startCommentaryWorker() {
   console.log("AI commentary worker started");
 
   async function tick() {
-    let delay = INTERVAL_MS;
+    const startedAt = Date.now();
+
+    let minimumDelay = 1000;
+    let interval = INTERVAL_MS;
 
     try {
       await processCommentaryBatch("demo");
 
     } catch (error) {
-      console.error(
-        "Commentary worker failed:",
-        error
-      );
+      minimumDelay = ERROR_BACKOFF_MS;
+      interval = ERROR_BACKOFF_MS;
 
-      // Back off when the AI provider fails
-      delay = 60000;
+      if (error instanceof AIQuotaError) {
+        console.warn(
+          "AI commentary budget exhausted. " +
+          "Instant commentary remains available."
+        );
+
+      } else {
+        console.error(
+          "Commentary worker failed:",
+          error
+        );
+      }
     }
 
+    const elapsed = Date.now() - startedAt;
+
     if (running) {
-      setTimeout(tick, delay);
+      setTimeout(
+        tick,
+        Math.max(
+          minimumDelay,
+          interval - elapsed
+        )
+      );
     }
   }
 
