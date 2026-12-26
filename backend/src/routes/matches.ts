@@ -15,7 +15,7 @@ import { AuthRequest } from "../middleware/auth";
 
 import {
   submitPrediction,
-  getPredictionWindow,
+  getPublicPredictionWindow,
   PredictionError
 } from "../services/predictionService";
 import { getLeaderboard } from "../services/predictionService";
@@ -212,37 +212,32 @@ router.post(
 );
 
 // Get the currently available prediction window
+// Get the currently available prediction window
 router.get("/:id/prediction-window", async (req, res) => {
-  const client = await pool.connect();
-
   try {
-    await client.query("BEGIN");
-
-    const window = await getPredictionWindow(
-      client,
+    const window = await getPublicPredictionWindow(
       req.params.id
     );
-
-    await client.query("COMMIT");
 
     res.json({ window });
 
   } catch (error) {
-    await client.query("ROLLBACK");
-
     if (error instanceof PredictionError) {
       res.status(error.status).json({
         message: error.message
       });
+
       return;
     }
+
+    console.error(
+      "Prediction window fetch failed:",
+      error
+    );
 
     res.status(500).json({
       message: "Failed to fetch prediction window"
     });
-
-  } finally {
-    client.release();
   }
 });
 // Get the live leaderboard

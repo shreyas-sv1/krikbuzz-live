@@ -15,22 +15,18 @@ export class PredictionError extends Error {
 }
 
 // Get the available prediction window
-export async function getPredictionWindow(
-  client: PoolClient,
-  matchId: string
+interface WindowMatch {
+  cycle: number;
+  current_innings: number;
+  legal_balls: number;
+  status: string;
+}
+
+// Shared prediction-window calculation
+function resolvePredictionWindow(
+  match: WindowMatch,
+  started: boolean
 ) {
-  const result = await client.query(
-    `SELECT * FROM matches
-     WHERE id = $1 FOR UPDATE`,
-    [matchId]
-  );
-
-  if (!result.rowCount) {
-    throw new PredictionError(404, "Match not found");
-  }
-
-  const match = result.rows[0];
-
   if (match.status === "innings_break") {
     return {
       cycle: match.cycle,
@@ -47,11 +43,69 @@ export async function getPredictionWindow(
     };
   }
 
-  const currentOver = Math.floor(
-    match.legal_balls / 6
-  ) + 1;
+  const currentOver =
+    Math.floor(match.legal_balls / 6) + 1;
 
-  // Check whether the first delivery has occurred
+  if (!started) {
+    return {
+      cycle: match.cycle,
+      innings: match.current_innings,
+      over: currentOver
+    };
+  }
+
+  if (currentOver === 20) {
+    return {
+      cycle: match.current_innings === 1
+        ? match.cycle
+        : match.cycle + 1,
+
+      innings:
+        match.current_innings === 1 ? 2 : 1,
+
+      over: 1
+    };
+  }
+
+  return {
+    cycle: match.cycle,
+    innings: match.current_innings,
+    over: currentOver + 1
+  };
+}
+
+// Used by prediction submissions.
+// Keep the exclusive row lock for race protection.
+export async function getPredictionWindow(
+  client: PoolClient,
+  matchId: string
+) {
+  const result = await client.query(
+    `SELECT * FROM matches
+     WHERE id = $1
+     FOR UPDATE`,
+    [matchId]
+  );
+
+  if (!result.rowCount) {
+    throw new PredictionError(
+      404,
+      "Match not found"
+    );
+  }
+
+  const match = result.rows[0];
+
+  if (
+    match.status === "innings_break" ||
+    match.status === "completed"
+  ) {
+    return resolvePredictionWindow(match, false);
+  }
+
+  const currentOver =
+    Math.floor(match.legal_balls / 6) + 1;
+
   const started = await client.query(
     `SELECT 1 FROM balls
      WHERE match_id = $1
@@ -67,29 +121,51 @@ export async function getPredictionWindow(
     ]
   );
 
-  if (!started.rowCount) {
-    return {
-      cycle: match.cycle,
-      innings: match.current_innings,
-      over: currentOver
-    };
+  return resolvePredictionWindow(
+    match,
+    Boolean(started.rowCount)
+  );
+}
+
+// Used by public prediction-window reads.
+// One consistent SQL snapshot without exclusive row locking.
+export async function getPublicPredictionWindow(
+  matchId: string
+) {
+  const result = await pool.query(
+    `SELECT
+       m.cycle,
+       m.current_innings,
+       m.legal_balls,
+       m.status,
+
+       EXISTS (
+         SELECT 1
+         FROM balls b
+         WHERE b.match_id = m.id
+           AND b.cycle = m.cycle
+           AND b.innings = m.current_innings
+           AND b.over_number = (m.legal_balls / 6) + 1
+       ) AS started
+
+     FROM matches m
+     WHERE m.id = $1`,
+    [matchId]
+  );
+
+  if (!result.rowCount) {
+    throw new PredictionError(
+      404,
+      "Match not found"
+    );
   }
 
-  if (currentOver === 20) {
-    return {
-      cycle: match.current_innings === 1
-        ? match.cycle
-        : match.cycle + 1,
-      innings: match.current_innings === 1 ? 2 : 1,
-      over: 1
-    };
-  }
+  const match = result.rows[0];
 
-  return {
-    cycle: match.cycle,
-    innings: match.current_innings,
-    over: currentOver + 1
-  };
+  return resolvePredictionWindow(
+    match,
+    match.started
+  );
 }
 
 // Submit a prediction
