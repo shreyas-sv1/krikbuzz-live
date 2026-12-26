@@ -1009,3 +1009,34 @@ input::placeholder {
   opacity: 0.6;
   cursor: not-allowed;
 }
+.chat-quick-replies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.chat-quick-replies button {
+  border: 1px solid #334155;
+  background: #1e293b;
+  color: #e2e8f0;
+  border-radius: 999px;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chat-quick-replies button:hover {
+  border-color: #22c55e;
+  color: #86efac;
+}
+
+.chat-quick-replies button:focus-visible {
+  outline: 2px solid #22c55e;
+  outline-offset: 2px;
+}
+
+.chat-quick-replies button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

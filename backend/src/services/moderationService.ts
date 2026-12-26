@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
 import { askAI } from "./aiService";
+import {
+  containsObviousAbuse,
+  isApprovedQuickChat
+} from "./moderationRules";
 
 interface CachedDecision {
   allowed: boolean;
@@ -20,19 +24,6 @@ const inFlight = new Map<
 >();
 
 // Basic abusive-language filter
-function containsObviousAbuse(
-  text: string
-): boolean {
-  const normalized = text
-    .normalize("NFKC")
-    .replace(/[\u200B-\u200D\uFEFF]/g, "")
-    .toLowerCase();
-
-  const abusivePattern =
-    /\b(idiot|moron|fuck\w*|bastard|asshole|bitch|kill\s+yourself)\b/i;
-
-  return abusivePattern.test(normalized);
-}
 
 // Cache exact messages without storing their raw text
 function getCacheKey(text: string) {
@@ -99,7 +90,7 @@ async function evaluateMessage(
   const response = await askAI(
     systemPrompt,
     JSON.stringify({ message: text }),
-    "interactive"
+    "moderation"
   );
 
   const decision =
@@ -125,6 +116,10 @@ export async function moderateMessage(
   // Block obvious abuse without an AI request
   if (containsObviousAbuse(text)) {
     return false;
+  }
+  // Approved quick-chat messages don't require AI quota.
+  if (isApprovedQuickChat(text)) {
+    return true;
   }
 
   const key = getCacheKey(text);

@@ -7,6 +7,9 @@ import {
   authenticate,
   AuthRequest
 } from "../middleware/auth";
+import {
+  isValidDisplayName
+} from "../services/moderationRules";
 const router = Router();
 
 const signupSchema = z.object({
@@ -31,6 +34,13 @@ router.post("/signup", async (req, res) => {
 
     const { name, password } = parsed.data;
     const email = parsed.data.email.toLowerCase();
+    if (!isValidDisplayName(name)) {
+      res.status(422).json({
+        message: "Please choose an appropriate display name."
+      });
+
+      return;
+    }
 
     const secret = process.env.JWT_SECRET;
 

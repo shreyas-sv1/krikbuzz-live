@@ -68,7 +68,7 @@ export async function createChatMessage(
 
     throw new ChatError(
       503,
-      "Chat moderation temporarily unavailable. Please try again."
+      "Chat moderation temporarily unavailable. Try a quick-chat message."
     );
   }
 

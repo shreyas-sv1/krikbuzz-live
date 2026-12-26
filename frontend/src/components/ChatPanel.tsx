@@ -4,6 +4,13 @@ import type { FormEvent } from "react";
 import { apiFetch } from "../services/api";
 import type { ChatMessage } from "../types";
 
+const quickMessages = [
+  "Great cricket match!",
+  "Well played!",
+  "Great shot!",
+  "Come on Bengaluru Strikers!",
+  "Come on Mumbai Thunder!"
+];
 interface Props {
   matchId: string;
   messages: ChatMessage[];
@@ -97,7 +104,25 @@ export default function ChatPanel({
           </article>
         ))}
       </div>
+      <div className="chat-quick-replies"
+        role="group"
+        aria-label="Quick chat messages">
 
+        {quickMessages.map((message) => (
+          <button
+            key={message}
+            type="button"
+            disabled={loading}
+            onClick={() => {
+              setText(message);
+              setError("");
+            }}
+          >
+            {message}
+          </button>
+        ))}
+
+      </div>
       <form className="chat-form" onSubmit={sendMessage}>
         <input
           value={text}

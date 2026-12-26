@@ -66,6 +66,7 @@ test(
       const result = await request("/api/health");
 
       assert.equal(result.status, 200);
+
       assert.deepEqual(result.data, {
         status: "ok"
       });
@@ -206,6 +207,7 @@ test(
       }
     );
 
+    // Write tests are explicitly enabled.
     if (!WRITE_TESTS) {
       t.diagnostic(
         "Write tests skipped. Set TEST_WRITE=1 to enable."
@@ -329,7 +331,7 @@ test(
             fanToken
           );
 
-          // The simulator may advance before submission
+          // The simulator may advance before submission.
           if (first.status === 409) {
             continue;
           }
@@ -373,6 +375,56 @@ test(
       }
     );
 
+    // Verify approved messages can be posted
+    // without consuming an AI moderation request.
+    await t.test(
+      "Approved quick chat works without AI",
+      async () => {
+        const result = await request(
+          "/api/matches/demo/chat",
+          "POST",
+          {
+            text: "Great cricket match!"
+          },
+          fanToken
+        );
+
+        assert.ok(
+          result.status === 200 ||
+          result.status === 201
+        );
+
+        assert.ok(result.data.message);
+
+        assert.equal(
+          result.data.message.text,
+          "Great cricket match!"
+        );
+      }
+    );
+
+    // Reject obvious abuse in public display names.
+    await t.test(
+      "Abusive signup display name rejected",
+      async () => {
+        const result = await request(
+          "/api/auth/signup",
+          "POST",
+          {
+            name: "Idiot Fan",
+            email:
+              `invalid-${randomUUID()}@example.com`,
+            password:
+              `Test@${randomUUID()}`
+          }
+        );
+
+        assert.equal(result.status, 422);
+      }
+    );
+
+    // This message is not on the approved quick-chat
+    // list, so it exercises the AI moderation provider.
     await t.test(
       "Normal AI-moderated chat",
       {
@@ -383,7 +435,8 @@ test(
           "/api/matches/demo/chat",
           "POST",
           {
-            text: "Great cricket match!"
+            text:
+              "The captain made a sensible fielding adjustment in the last over."
           },
           fanToken
         );
