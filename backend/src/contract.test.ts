@@ -176,7 +176,111 @@ test(
         /\d+\/\d+/
       );
     });
+    await t.test(
+      "Grounded leading wicket taker",
+      async () => {
+        const result = await request(
+          "/api/matches/demo/ask",
+          "POST",
+          {
+            question: "Who has taken the most wickets?"
+          }
+        );
 
+        assert.equal(result.status, 200);
+
+        assert.match(
+          result.data.answer,
+          /leading wicket taker|no wickets have fallen/i
+        );
+      }
+    );
+
+    await t.test(
+      "Team-specific top scorer",
+      async () => {
+        const result = await request(
+          "/api/matches/demo/ask",
+          "POST",
+          {
+            question:
+              "Who is Mumbai Thunder's top scorer?"
+          }
+        );
+
+        assert.equal(result.status, 200);
+
+        assert.match(
+          result.data.answer,
+          /Mumbai Thunder/i
+        );
+
+        assert.match(
+          result.data.answer,
+          /top scorer|no batting statistics/i
+        );
+      }
+    );
+
+    await t.test(
+      "Grounded runs needed",
+      async () => {
+        const result = await request(
+          "/api/matches/demo/ask",
+          "POST",
+          {
+            question:
+              "How many runs are needed to win?"
+          }
+        );
+
+        assert.equal(result.status, 200);
+
+        assert.match(
+          result.data.answer,
+          /needs \d+ runs from \d+ legal balls|chase has not started|chase has ended|already reached the target/i
+        );
+      }
+    );
+
+    await t.test(
+      "Required run rate uses chase arithmetic",
+      async () => {
+        const result = await request(
+          "/api/matches/demo/ask",
+          "POST",
+          {
+            question: "What is the required run rate?"
+          }
+        );
+
+        assert.equal(result.status, 200);
+
+        const answer = String(result.data.answer);
+
+        const chase = answer.match(
+          /requires ([\d.]+) runs per over to win, needing (\d+) runs from (\d+) legal balls/i
+        );
+
+        if (chase) {
+          const [, rate, runs, balls] = chase;
+
+          assert.ok(Number(balls) > 0);
+
+          const expected = (
+            Number(runs) * 6 / Number(balls)
+          ).toFixed(2);
+
+          assert.equal(rate, expected);
+
+        } else {
+          assert.match(
+            answer,
+            /chase has not started|chase has ended|already reached the target/i
+          );
+        }
+      }
+    );
     await t.test("Unsupported player query", async () => {
       const result = await request(
         "/api/matches/demo/ask",

@@ -11,6 +11,10 @@ type Intent =
   | "TARGET"
   | "BOUNDARIES"
   | "PLAYER_RUNS"
+  | "TOP_WICKET_TAKER"
+  | "RUNS_NEEDED"
+  | "REQUIRED_RUN_RATE"
+  | "TEAM_TOP_SCORER"
   | "UNSUPPORTED";
 
 interface RoutedQuestion {
@@ -57,6 +61,92 @@ function routeQuestion(
     /\b(will win|last match|system prompt)\b/.test(q)
   ) {
     return { intent: "UNSUPPORTED" };
+  }
+  // Team-specific top scorer
+  const teamTopScorer =
+    q.match(
+      /^who is (?:the )?top scorer (?:for|of|in) (.+)$/
+    ) ||
+    q.match(
+      /^who is (.+?)'s top scorer$/
+    ) ||
+    q.match(
+      /^who has scored the most runs for (.+)$/
+    ) ||
+    q.match(
+      /^(.+?) top scorer$/
+    );
+
+  if (teamTopScorer) {
+    const teamInnings = identifyTeam(
+      teamTopScorer[1]
+    );
+
+    return teamInnings
+      ? {
+        intent: "TEAM_TOP_SCORER",
+        teamInnings
+      }
+      : {
+        intent: "UNSUPPORTED"
+      };
+  }
+
+  // Leading wicket taker
+  if (
+    /^(who has taken the most wickets|who took the most wickets|who has the most wickets|who is the (?:top|leading) wicket[- ]taker|most wickets|top wicket[- ]taker)$/.test(q)
+  ) {
+    return {
+      intent: "TOP_WICKET_TAKER"
+    };
+  }
+
+  // Team-specific chase question
+  const chaseTeam = q.match(
+    /^how many (?:more )?runs (?:does|do) (.+?) need(?: to win)?$/
+  );
+
+  if (chaseTeam) {
+    const teamInnings = identifyTeam(
+      chaseTeam[1]
+    );
+
+    return teamInnings
+      ? {
+        intent: "RUNS_NEEDED",
+        teamInnings
+      }
+      : {
+        intent: "UNSUPPORTED"
+      };
+  }
+
+  // Runs required to win
+  if (
+    /^(how many (?:more )?runs (?:(?:are )?(?:needed|required) )?to win(?: this match)?|runs needed|runs required|runs needed to win|runs required to win)$/.test(q)
+  ) {
+    return {
+      intent: "RUNS_NEEDED"
+    };
+  }
+
+  // Required run rate, not current run rate
+  if (
+    /^(what(?:'s| is) (?:the )?required run rate|required run rate|what run rate is required)$/.test(q)
+  ) {
+    return {
+      intent: "REQUIRED_RUN_RATE"
+    };
+  }
+
+  // Prevent unsupported variations from being
+  // misclassified as unrelated statistics by AI.
+  if (
+    /\b(required run rate|runs needed|runs required|most wickets|top wicket[- ]taker)\b/.test(q)
+  ) {
+    return {
+      intent: "UNSUPPORTED"
+    };
   }
 
   // Identify team-specific score queries
@@ -227,6 +317,158 @@ Rules:
   }
 
   switch (intent.trim().toUpperCase()) {
+    case "TOP_WICKET_TAKER": {
+      const result = await pool.query(
+        `SELECT
+       bowler,
+       COUNT(*)::integer AS wickets
+
+     FROM balls
+
+     WHERE match_id = $1
+       AND cycle = $2
+       AND seq <= $3
+       AND is_wicket = TRUE
+
+     GROUP BY bowler
+     ORDER BY wickets DESC, bowler ASC`,
+        [
+          matchId,
+          match.cycle,
+          match.last_seq
+        ]
+      );
+
+      if (!result.rowCount) {
+        return "No wickets have fallen in the current match cycle yet.";
+      }
+
+      const highestWickets =
+        result.rows[0].wickets;
+
+      const names = result.rows
+        .filter(row =>
+          row.wickets === highestWickets
+        )
+        .map(row => row.bowler)
+        .join(", ");
+
+      return (
+        `The leading wicket taker(s) in this match cycle: ` +
+        `${names}, with ${highestWickets} ` +
+        `${highestWickets === 1 ? "wicket" : "wickets"}.`
+      );
+    }
+
+    case "RUNS_NEEDED":
+    case "REQUIRED_RUN_RATE": {
+      if (routed?.teamInnings === 1) {
+        return `${match.team_one} bats first and is not the chasing team in this match cycle.`;
+      }
+
+      if (
+        match.current_innings !== 2 ||
+        match.target === null
+      ) {
+        return "The second-innings chase has not started yet. A winning target is not available.";
+      }
+
+      const team = match.team_two;
+
+      const runsNeeded = Math.max(
+        0,
+        match.target - match.runs
+      );
+
+      const ballsRemaining = Math.max(
+        0,
+        120 - match.legal_balls
+      );
+
+      if (runsNeeded === 0) {
+        return `${team} has already reached the target. No more runs are needed.`;
+      }
+
+      if (
+        match.status === "completed" ||
+        ballsRemaining === 0
+      ) {
+        return `The chase has ended. ${team} finished ${runsNeeded} run(s) short of the winning target.`;
+      }
+
+      if (
+        intent.trim().toUpperCase() ===
+        "RUNS_NEEDED"
+      ) {
+        return (
+          `${team} needs ${runsNeeded} runs ` +
+          `from ${ballsRemaining} legal balls to win.`
+        );
+      }
+
+      const requiredRunRate =
+        (runsNeeded * 6 / ballsRemaining).toFixed(2);
+
+      return (
+        `${team} requires ${requiredRunRate} runs per over ` +
+        `to win, needing ${runsNeeded} runs ` +
+        `from ${ballsRemaining} legal balls.`
+      );
+    }
+
+    case "TEAM_TOP_SCORER": {
+      const innings = routed?.teamInnings;
+
+      if (!innings) {
+        return "I cannot identify the requested team using the available match data.";
+      }
+
+      const team =
+        innings === 1
+          ? match.team_one
+          : match.team_two;
+
+      const result = await pool.query(
+        `SELECT
+       batter,
+       SUM(batter_runs)::integer AS runs
+
+     FROM balls
+
+     WHERE match_id = $1
+       AND cycle = $2
+       AND innings = $3
+       AND seq <= $4
+
+     GROUP BY batter
+     ORDER BY runs DESC, batter ASC`,
+        [
+          matchId,
+          match.cycle,
+          innings,
+          match.last_seq
+        ]
+      );
+
+      if (!result.rowCount) {
+        return `${team} has no batting statistics in the current match cycle yet.`;
+      }
+
+      const highestRuns =
+        result.rows[0].runs;
+
+      const names = result.rows
+        .filter(row =>
+          row.runs === highestRuns
+        )
+        .map(row => row.batter)
+        .join(", ");
+
+      return (
+        `The top scorer(s) for ${team} in this match cycle: ` +
+        `${names}, with ${highestRuns} runs.`
+      );
+    }
 
     case "TEAM_SCORE": {
       const innings = routed?.teamInnings;
@@ -337,8 +579,8 @@ Rules:
     case "RUN_RATE": {
       const runRate = match.legal_balls > 0
         ? (
-            match.runs * 6 / match.legal_balls
-          ).toFixed(2)
+          match.runs * 6 / match.legal_balls
+        ).toFixed(2)
         : "0.00";
 
       return `The current run rate is ${runRate} runs per over.`;
